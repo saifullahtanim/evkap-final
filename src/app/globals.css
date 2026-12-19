@@ -189,26 +189,15 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .google-map-mode-button:hover { color: #087f5b; background: #f5fbf8; }
 .google-map-mode-button:focus-visible { outline: 2px solid #75b3e8; outline-offset: 2px; }
 .google-map-status { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; color: #586b7b; background: #e8eef0e8; text-align: center; font-size: 11px; font-weight: 650; }
-.map-fallback { position: absolute; z-index: 1; inset: 0; overflow: hidden; background: #e8eee8; }
-.osm-map-canvas { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; background: #e8eee8; }
-.leaflet-container { color: #263440; font-family: var(--font-ui); }
-.leaflet-control-attribution { font-size: 9px !important; }
-.map-area-tooltip { padding: 3px 7px; color: #20394c; background: #fff; border: 0; border-radius: 6px; box-shadow: 0 2px 8px #18344a2b; font-size: 10px; font-weight: 700; }
-.map-area-tooltip::before { border-top-color: #fff; }
-.map-fallback-note,
-.map-directions-link,
+.map-status-note,
 .map-selected-place { position: absolute; z-index: 600; display: inline-flex; align-items: center; min-height: 27px; padding: 0 9px; color: #40586a; background: #ffffffed; border: 1px solid #e1e9e2; border-radius: 999px; box-shadow: 0 3px 12px #20342612; font-size: 9px; font-weight: 700; letter-spacing: .15px; }
-.map-fallback-note { left: 10px; bottom: 34px; max-width: calc(100% - 76px); color: #506578; font-weight: 600; letter-spacing: 0; }
+.map-status-note { left: 10px; bottom: 34px; max-width: calc(100% - 76px); color: #506578; font-weight: 600; letter-spacing: 0; }
 .map-selection-hint { position: absolute; z-index: 650; top: 10px; left: 58px; max-width: calc(100% - 155px); padding: 8px 11px; color: #304758; background: #fffffff2; border: 1px solid #dce5eb; border-radius: 9px; box-shadow: 0 3px 12px #2034261a; font-size: 9px; font-weight: 700; }
 .map-location-button { position: absolute; z-index: 650; right: 10px; bottom: 34px; display: grid; width: 38px; height: 38px; place-items: center; color: #31516a; background: #fff; border: 1px solid #dce5eb; border-radius: 9px; box-shadow: 0 3px 12px #20342626; cursor: pointer; }
 .map-location-button:hover { color: #1473ca; background: #f5faff; }
 .map-location-button:focus-visible { outline: 2px solid #75b3e8; outline-offset: 2px; }
 .map-location-button:disabled { opacity: .65; cursor: wait; }
-.map-directions-link { right: 10px; bottom: 80px; left: auto; color: #176fbd; text-decoration: none; }
-.map-directions-link:hover { color: #124d7e; text-decoration: underline; }
 .map-selected-place { bottom: 66px; left: 10px; }
-.leaflet-container.map-selecting,
-.leaflet-container.map-selecting .leaflet-interactive { cursor: crosshair !important; }
 .ride-map-visual > .zone-map { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; border: 0; border-radius: 0; }
 .google-map-info { display: grid; min-width: 170px; gap: 5px; color: #384b5b; font-family: Arial, Helvetica, sans-serif; }
 .google-map-info strong { color: #20394c; font-size: 13px; }

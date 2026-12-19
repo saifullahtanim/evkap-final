@@ -490,24 +490,18 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
     if (!locationSelectionReady || !locationsLoaded) return;
     if (!serviceLocations.some((location) => location.nameEn === selectedLocationName)) {
       setPickupPlace(null);
-      setPickupSelectionId(serviceLocations[0] ? `area:${serviceLocations[0].id}` : "");
+      setPickupSelectionId("");
       if (mapSelectionTarget === "pickup") setMapSelectionTarget(null);
       setSelectedLocationName(serviceLocations[0]?.nameEn ?? "");
     }
   }, [locationSelectionReady, locationsLoaded, mapSelectionTarget, selectedLocationName, serviceLocations]);
   useEffect(() => {
-    if (!locationsLoaded || serviceLocations.length < 2) return;
-    if (!serviceLocations.some((location) => location.nameEn === to)) {
-      const nextDestination = serviceLocations.find((location) => location.nameEn !== selectedLocationName)?.nameEn ?? "";
-      if (nextDestination !== to) {
-        setDropoffPlace(null);
-        const destination = serviceLocations.find((location) => location.nameEn === nextDestination);
-        setDropoffSelectionId(destination ? `area:${destination.id}` : "");
-        if (mapSelectionTarget === "destination") setMapSelectionTarget(null);
-      }
-      setTo(nextDestination);
-    }
-  }, [locationsLoaded, mapSelectionTarget, selectedLocationName, serviceLocations, to]);
+    if (!locationsLoaded || !to || serviceLocations.some((location) => location.nameEn === to)) return;
+    setDropoffPlace(null);
+    setDropoffSelectionId("");
+    if (mapSelectionTarget === "destination") setMapSelectionTarget(null);
+    setTo("");
+  }, [locationsLoaded, mapSelectionTarget, serviceLocations, to]);
 
   const selectedLocation = serviceLocations.find((location) => location.nameEn === selectedLocationName) ?? serviceLocations[0];
   const from = selectedLocation?.nameEn ?? "";
@@ -543,12 +537,14 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   };
   const selectRidePlace = (target: RidePlaceTarget, place: RidePlace) => {
     cancelPlaceLookup();
-    if (target === "pickup" && place.areaName === from) {
+    if (target === "pickup" && place.areaName === (selectedLocation?.nameEn ?? from)) {
+      setSelectedLocationName(place.areaName);
       setPickupPlace(place);
       setPickupSelectionId("map-pin");
       setMapSelectionTarget(null);
     }
-    if (target === "destination" && place.areaName === to) {
+    if (target === "destination" && place.areaName === (destinationLocation?.nameEn ?? selectedLocation?.nameEn)) {
+      setTo(place.areaName);
       setDropoffPlace(place);
       setDropoffSelectionId("map-pin");
       setMapSelectionTarget(null);
@@ -677,18 +673,27 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
     const previousDropoff = dropoffPlace;
     const previousPickupSelection = pickupSelectionId;
     const previousDropoffSelection = dropoffSelectionId;
+    const previousPickupArea = previousPickupSelection ? from : "";
+    const previousDropoffArea = previousDropoffSelection ? to : "";
     setMapSelectionTarget(null);
     cancelPlaceLookup();
-    setSelectedLocationName(to);
-    setTo(from);
-    setPickupSelectionId(previousDropoffSelection || `area:${destinationLocation?.id ?? ""}`);
-    setDropoffSelectionId(previousPickupSelection || `area:${selectedLocation?.id ?? ""}`);
-    setPickupPlace(previousDropoff?.areaName === to ? previousDropoff : null);
-    setDropoffPlace(previousPickup?.areaName === from ? previousPickup : null);
+    if (previousDropoffArea) setSelectedLocationName(previousDropoffArea);
+    setTo(previousPickupArea);
+    setPickupSelectionId(previousDropoffSelection);
+    setDropoffSelectionId(previousPickupSelection);
+    setPickupPlace(previousDropoff);
+    setDropoffPlace(previousPickup);
   };
 
   useEffect(() => {
-    if (role !== "Passenger" || !selectedLocation || !destinationLocation || placeLookupTarget) {
+    if (
+      role !== "Passenger"
+      || !selectedLocation
+      || !destinationLocation
+      || !pickupSelectionId
+      || !dropoffSelectionId
+      || placeLookupTarget
+    ) {
       setRoadRoutes([]);
       setRoadRoutesLoading(false);
       setRoadRoutesError("");
@@ -734,7 +739,7 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
       });
 
     return () => controller.abort();
-  }, [destinationLocation, dropoffPlace, from, pickupPlace, placeLookupTarget, role, selectedLocation, to]);
+  }, [destinationLocation, dropoffPlace, dropoffSelectionId, from, pickupPlace, pickupSelectionId, placeLookupTarget, role, selectedLocation, to]);
 
   useEffect(() => {
     if (!locationSelectionReady || !locationsLoaded || !selectedLocation) return;
@@ -846,6 +851,10 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   const bookRide = () => {
     if (model.rides.some((ride) => ride.passenger === "You" && isActiveRide(ride))) {
       showToast("You already have an active ride. Track it before booking another.");
+      return;
+    }
+    if (!pickupSelectionId || !dropoffSelectionId || !from || !to) {
+      showToast("Choose a pickup and destination before booking.");
       return;
     }
     if (
@@ -1145,8 +1154,8 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
             to={to}
             pickupPlace={pickupPlace}
             dropoffPlace={dropoffPlace}
-            pickupSelectionId={pickupSelectionId || (selectedLocation ? `area:${selectedLocation.id}` : "")}
-            dropoffSelectionId={dropoffSelectionId || (destinationLocation ? `area:${destinationLocation.id}` : "")}
+            pickupSelectionId={pickupSelectionId}
+            dropoffSelectionId={dropoffSelectionId}
             pickupLocationLoading={pickupLocationLoading}
             mapSelectionTarget={mapSelectionTarget}
             placeLookupTarget={placeLookupTarget}
@@ -1346,7 +1355,8 @@ function PassengerOverview({
     ? selectedRoadRoute ? estimateSameAreaFare(selectedRoadRoute.distanceMeters) : 0
     : approvedFare ?? 0;
   const hasApprovedRoute = approvedFare !== undefined;
-  const canBookRide = hasApprovedRoute
+  const hasChosenEndpoints = Boolean(pickupSelectionId && dropoffSelectionId && from && to);
+  const canBookRide = hasChosenEndpoints && hasApprovedRoute
     && (!sameAreaTrip || (hasDistinctSameAreaPoints && Boolean(selectedRoadRoute)));
   const areaSelectionValue = (location: ServiceLocation) => `area:${location.id}`;
   const placeSelectionValue = (placeId: string) => `place:${placeId}`;
@@ -1362,7 +1372,8 @@ function PassengerOverview({
           vehicles={availableVehicles}
           serviceLocations={serviceLocations}
           pickup={from}
-          destination={to}
+          showPickupMarker={Boolean(pickupSelectionId)}
+          destination={dropoffSelectionId ? to : ""}
           pickupPlace={pickupPlace}
           dropoffPlace={dropoffPlace}
           onPlaceSelected={onPlaceSelected}
@@ -1370,7 +1381,7 @@ function PassengerOverview({
           roadRoutes={roadRoutes}
           selectedRoadRouteIndex={selectedRoadRouteIndex}
         />
-        <div className="map-location-chip"><MapPin size={16} /><span>Pickup location<strong>{pickupPlace?.name ?? from}</strong></span></div>
+        <div className="map-location-chip"><MapPin size={16} /><span>Pickup location<strong>{pickupSelectionId ? pickupPlace?.name ?? from : "Choose pickup location"}</strong></span></div>
         <div className="map-vehicle-chip"><CarFront size={16} /><span>{availableVehicles.length} vehicles online</span></div>
       </div>
       <div className="ride-map-footer"><div><span className="map-footer-icon"><Zap size={17} /></span><span><strong>{nearestVehicle ? `Nearest online vehicle · ${nearestDistance} away` : "No drivers online yet"}</strong><small>{nearestVehicle ? "Live GPS position · pickup-area drivers are prioritized for matching" : "You can still request a ride; it will queue until a driver is online."}</small></span></div>{selectedLocation && <a className="map-details-link" href={`https://www.google.com/maps/search/?api=1&query=${selectedLocation.latitude},${selectedLocation.longitude}`} target="_blank" rel="noreferrer">Area details <ArrowRight size={14} /></a>}</div>
@@ -1379,9 +1390,9 @@ function PassengerOverview({
     <section className="panel booking-panel ride-booking-sheet">
       <div className="ride-booking-heading"><span className="section-kicker">{activeRide ? "YOUR ACTIVE RIDE" : "PLAN A RIDE"}</span><h2>{activeRide ? "Your ride is underway" : "Where are you going?"}</h2><p>{activeRide ? "Track the ride as your driver updates its status." : "Choose a pickup and destination to check the approved community fare."}</p></div>
       <div className="ride-location-list">
-        <label className="ride-location-field"><i className="location-marker pickup-marker" /><span><small>Pickup</small><select value={pickupSelectionId} disabled={placeLookupTarget !== null || pickupLocationLoading} onChange={(event) => void onSelectPlaceOption("pickup", event.target.value)} aria-label="Pickup location">{selectedLocation && <optgroup label={selectedLocation.nameEn}><option value={areaSelectionValue(selectedLocation)}>{selectedLocation.nameEn} · area center</option>{DHAKA_RIDE_PLACES.filter((place) => place.areaName === selectedLocation.nameEn).map((place) => <option key={place.id} value={placeSelectionValue(place.id)}>{place.label}</option>)}</optgroup>}<option value="my-location">My current location (GPS)</option>{pickupPlace && !pickupPlace.catalogId && pickupSelectionId !== "my-location" && <option value="map-pin">Map pin · {pickupPlace.name}</option>}</select></span></label>
+        <label className="ride-location-field"><i className="location-marker pickup-marker" /><span><small>Pickup</small><select value={pickupSelectionId} disabled={placeLookupTarget !== null || pickupLocationLoading} onChange={(event) => void onSelectPlaceOption("pickup", event.target.value)} aria-label="Pickup location"><option value="" disabled>Choose pickup location</option>{selectedLocation && <optgroup label={selectedLocation.nameEn}><option value={areaSelectionValue(selectedLocation)}>{selectedLocation.nameEn} · area center</option>{DHAKA_RIDE_PLACES.filter((place) => place.areaName === selectedLocation.nameEn).map((place) => <option key={place.id} value={placeSelectionValue(place.id)}>{place.label}</option>)}</optgroup>}<option value="my-location">My current location (GPS)</option>{pickupPlace && !pickupPlace.catalogId && pickupSelectionId !== "my-location" && <option value="map-pin">Map pin · {pickupPlace.name}</option>}</select></span></label>
         <button className="swap-locations" aria-label="Swap pickup and destination" disabled={pickupLocationLoading} onClick={onSwap}><ArrowUpDown size={16} /></button>
-        <label className="ride-location-field"><i className="location-marker drop-marker" /><span><small>Destination</small><select value={dropoffSelectionId} disabled={placeLookupTarget !== null} onChange={(event) => void onSelectPlaceOption("destination", event.target.value)} aria-label="Destination location">{serviceLocations.map((location) => <optgroup key={location.id} label={location.nameEn}><option value={areaSelectionValue(location)}>{location.nameEn} · area center</option>{DHAKA_RIDE_PLACES.filter((place) => place.areaName === location.nameEn).map((place) => <option key={place.id} value={placeSelectionValue(place.id)}>{place.label}</option>)}</optgroup>)}{dropoffPlace && !dropoffPlace.catalogId && <option value="map-pin">Map pin · {dropoffPlace.name}</option>}</select></span></label>
+        <label className="ride-location-field"><i className="location-marker drop-marker" /><span><small>Destination</small><select value={dropoffSelectionId} disabled={placeLookupTarget !== null} onChange={(event) => void onSelectPlaceOption("destination", event.target.value)} aria-label="Destination location"><option value="" disabled>Choose destination</option>{serviceLocations.map((location) => <optgroup key={location.id} label={location.nameEn}><option value={areaSelectionValue(location)}>{location.nameEn} · area center</option>{DHAKA_RIDE_PLACES.filter((place) => place.areaName === location.nameEn).map((place) => <option key={place.id} value={placeSelectionValue(place.id)}>{place.label}</option>)}</optgroup>)}{dropoffPlace && !dropoffPlace.catalogId && <option value="map-pin">Map pin · {dropoffPlace.name}</option>}</select></span></label>
       </div>
       {placeLookupTarget && <p className="place-lookup-status" role="status">Finding the selected {placeLookupTarget} on the map…</p>}
       {pickupLocationLoading && <p className="place-lookup-status" role="status">Finding your current location…</p>}
@@ -1436,7 +1447,7 @@ function PassengerOverview({
 
       {sameAreaTrip && !hasDistinctSameAreaPoints && <p className="route-validation">Choose two different pickup and destination points in the selected area.</p>}
       {sameAreaTrip && hasDistinctSameAreaPoints && !hasApprovedRoute && <p className="route-validation">Same-area booking is not configured for this service area yet.</p>}
-      {!hasApprovedRoute && !sameAreaTrip && <p className="route-validation">There is no approved community route for this trip yet.</p>}
+      {hasChosenEndpoints && !hasApprovedRoute && !sameAreaTrip && <p className="route-validation">There is no approved community route for this trip yet.</p>}
       {activeRide && <div className="active-trip-card"><div className="active-trip-heading"><span className="active-trip-indicator" /><span><strong>{activeRide.status === "Requested" ? "Finding an available driver" : activeRide.status === "Accepted" ? "Driver is on the way" : "Ride in progress"}</strong><small>Ride {activeRide.displayId ?? activeRide.id}</small></span><StatusPill status={activeRide.status} /></div><RideJourney ride={activeRide} />{activeRide.status === "Requested" && <div className="ride-search-status"><span className="live-dot" />{availableVehicles.length ? "Matching pickup-area drivers first, then eligible drivers in other areas…" : "No drivers online yet. Your request will stay queued and update live."}</div>}{activeRide.driverName && <div className="matched-driver"><span className="driver-avatar">{activeRide.driverName.split(" ").map((part) => part[0]).join("")}</span><span><strong>{activeRide.driverName}</strong><small>{activeRide.vehicleId ?? "Community EV"}</small></span></div>}</div>}
 
       <button className="button-primary book-button ride-book-button" onClick={activeRide ? onTrack : onBook} disabled={!activeRide && !canBookRide}>{activeRide ? "Track your ride" : "Find an EV"} <ArrowRight size={17} /></button>

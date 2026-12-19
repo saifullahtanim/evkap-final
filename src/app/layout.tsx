@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from "next";
-import "leaflet/dist/leaflet.css";
 import { AuthLocaleProvider } from "@/components/auth-locale";
 import { BrandTransitionProvider } from "@/components/brand-transition";
 import "./globals.css";
