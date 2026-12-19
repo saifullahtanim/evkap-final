@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 420">
+  <defs>
+    <linearGradient id="skyline" x1="0" x2="1" y1="0" y2="0">
+      <stop offset="0" stop-color="#b9d9c1" stop-opacity=".52"/>
+      <stop offset=".45" stop-color="#c5dfca" stop-opacity=".38"/>
+      <stop offset=".82" stop-color="#c5dfca" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#c5dfca" stop-opacity=".04"/>
+    </linearGradient>
+    <linearGradient id="buildingFace" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0" stop-color="#c6dfcc" stop-opacity=".62"/>
+      <stop offset="1" stop-color="#bedcc5" stop-opacity=".3"/>
+    </linearGradient>
+    <linearGradient id="frontHill" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0" stop-color="#a8d2b0"/>
+      <stop offset="1" stop-color="#b5dbbb"/>
+    </linearGradient>
+    <linearGradient id="leaf" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0" stop-color="#b7dcbc"/>
+      <stop offset="1" stop-color="#9fcfa7"/>
+    </linearGradient>
+    <pattern id="windowLines" width="46" height="34" patternUnits="userSpaceOnUse">
+      <rect x="7" y="9" width="11" height="5" rx="2.5" fill="#9fcba8" opacity=".34"/>
+      <rect x="27" y="9" width="11" height="5" rx="2.5" fill="#9fcba8" opacity=".3"/>
+      <rect x="7" y="24" width="11" height="5" rx="2.5" fill="#9fcba8" opacity=".26"/>
+      <rect x="27" y="24" width="11" height="5" rx="2.5" fill="#9fcba8" opacity=".24"/>
+    </pattern>
+    <clipPath id="buildingOne"><path d="M22 351V266q0-9 9-9h19v-14q0-8 9-8h30q9 0 9 8v14h17q9 0 9 9v85z"/></clipPath>
+    <clipPath id="buildingTwo"><path d="M145 351V227q0-9 9-9h17v-25q0-10 10-10h39q10 0 10 10v25h18q9 0 9 9v124z"/></clipPath>
+    <clipPath id="buildingThree"><path d="M286 351V259q0-8 8-8h17v-47q0-11 11-11h42q11 0 11 11v47h17q8 0 8 8v92z"/></clipPath>
+    <clipPath id="buildingFour"><path d="M423 351V278q0-8 8-8h23v-24q0-9 9-9h57q9 0 9 9v24h22q8 0 8 8v73z"/></clipPath>
+    <clipPath id="buildingFive"><path d="M591 351V240q0-9 9-9h17v-18q0-9 9-9h39q9 0 9 9v18h18q9 0 9 9v111z"/></clipPath>
+    <clipPath id="buildingSix"><path d="M740 351V265q0-8 8-8h17v-39q0-11 11-11h39q11 0 11 11v39h17q8 0 8 8v86z"/></clipPath>
+    <clipPath id="buildingSeven"><path d="M873 351V224q0-9 9-9h21v-28q0-10 10-10h45q10 0 10 10v28h19q9 0 9 9v127z"/></clipPath>
+    <clipPath id="buildingEight"><path d="M1050 351V273q0-8 8-8h20v-34q0-10 10-10h43q10 0 10 10v34h19q8 0 8 8v78z"/></clipPath>
+    <clipPath id="buildingNine"><path d="M1218 351V246q0-9 9-9h18v-20q0-9 9-9h38q9 0 9 9v20h19q9 0 9 9v105z"/></clipPath>
+    <clipPath id="buildingTen"><path d="M1397 351V230q0-9 9-9h17v-32q0-10 10-10h42q10 0 10 10v32h18q9 0 9 9v121z"/></clipPath>
+  </defs>
+
+  <ellipse cx="1530" cy="245" rx="390" ry="250" fill="#dcefe1" opacity=".62"/>
+  <path d="M0 351V294q18-4 35-2v-25q0-8 8-8h20v-32q0-10 10-10h24q10 0 10 10v32h25q8 0 8 8v84z" fill="url(#skyline)"/>
+
+  <g fill="url(#buildingFace)">
+    <path d="M22 351V266q0-9 9-9h19v-14q0-8 9-8h30q9 0 9 8v14h17q9 0 9 9v85z"/>
+    <path d="M145 351V227q0-9 9-9h17v-25q0-10 10-10h39q10 0 10 10v25h18q9 0 9 9v124z"/>
+    <path d="M286 351V259q0-8 8-8h17v-47q0-11 11-11h42q11 0 11 11v47h17q8 0 8 8v92z"/>
+    <path d="M423 351V278q0-8 8-8h23v-24q0-9 9-9h57q9 0 9 9v24h22q8 0 8 8v73z"/>
+    <path d="M591 351V240q0-9 9-9h17v-18q0-9 9-9h39q9 0 9 9v18h18q9 0 9 9v111z"/>
+    <path d="M740 351V265q0-8 8-8h17v-39q0-11 11-11h39q11 0 11 11v39h17q8 0 8 8v86z"/>
+    <path d="M873 351V224q0-9 9-9h21v-28q0-10 10-10h45q10 0 10 10v28h19q9 0 9 9v127z"/>
+    <path d="M1050 351V273q0-8 8-8h20v-34q0-10 10-10h43q10 0 10 10v34h19q8 0 8 8v78z"/>
+    <path d="M1218 351V246q0-9 9-9h18v-20q0-9 9-9h38q9 0 9 9v20h19q9 0 9 9v105z"/>
+    <path d="M1397 351V230q0-9 9-9h17v-32q0-10 10-10h42q10 0 10 10v32h18q9 0 9 9v121z"/>
+  </g>
+
+  <g fill="url(#windowLines)" opacity=".72">
+    <rect x="22" y="232" width="104" height="119" clip-path="url(#buildingOne)"/>
+    <rect x="145" y="182" width="121" height="169" clip-path="url(#buildingTwo)"/>
+    <rect x="286" y="193" width="114" height="158" clip-path="url(#buildingThree)"/>
+    <rect x="423" y="237" width="136" height="114" clip-path="url(#buildingFour)"/>
+    <rect x="591" y="204" width="119" height="147" clip-path="url(#buildingFive)"/>
+    <rect x="740" y="211" width="111" height="140" clip-path="url(#buildingSix)"/>
+    <rect x="873" y="177" width="132" height="174" clip-path="url(#buildingSeven)"/>
+    <rect x="1050" y="221" width="118" height="130" clip-path="url(#buildingEight)"/>
+    <rect x="1218" y="208" width="120" height="143" clip-path="url(#buildingNine)"/>
+    <rect x="1397" y="179" width="116" height="172" clip-path="url(#buildingTen)"/>
+  </g>
+
+  <path d="M0 345c134-27 252-34 382-15 119 17 209 39 333 31 130-8 225-43 357-40 161 3 296 46 528 5v94H0z" fill="#e1efe4" opacity=".9"/>
+
+  <g stroke="#91c29b" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M119 374v-54m0 22-18-17m18 7 20-20m-20 41 22-16" stroke-width="7" opacity=".78"/>
+    <path d="M806 378v-45m0 18-16-13m16 2 14-15m-14 32 17-11" stroke-width="6" opacity=".72"/>
+    <path d="M1230 380v-49m0 20-17-16m17 6 19-17m-19 38 20-15" stroke-width="7" opacity=".7"/>
+    <path d="M1485 378v-44m0 17-14-13m14 4 16-14" stroke-width="6" opacity=".66"/>
+  </g>
+
+  <g fill="url(#leaf)">
+    <path d="M91 320c-15-5-21-19-14-32-3-15 8-28 23-29 5-16 23-22 37-13 13-7 29-1 33 12 16 1 25 17 18 31 10 13 3 31-13 35-13 13-32 10-41-1-12 8-29 7-38-3-12 5-25 2-31-7-8-12-1-28 13-33z"/>
+    <path d="M780 343c-11-4-16-14-11-24-2-11 6-20 17-21 4-11 17-15 27-9 10-5 21-1 24 9 11 1 18 12 13 22 7 10 2 22-9 25-9 9-23 7-29-1-9 6-21 5-27-2-9 4-18 1-22-5-6-9-1-20 10-24z"/>
+    <path d="M1202 340c-13-4-19-16-13-27-3-13 7-23 20-24 4-13 19-18 30-10 11-6 24-1 28 10 13 1 21 14 15 26 8 11 2 26-11 30-11 10-27 8-34-1-10 7-24 6-31-2-10 4-21 2-26-6-6-10-1-22 12-26z"/>
+    <path d="M1457 345c-10-4-15-13-10-22-2-10 6-18 15-19 4-10 15-14 24-8 9-5 19-1 22 8 10 1 16 11 12 20 6 9 2 20-8 23-8 8-20 6-26-1-8 5-18 4-24-2-7 3-15 1-19-5-5-8-1-17 9-21z"/>
+  </g>
+
+  <path d="M0 356c149-37 256-46 378-24 126 23 202 57 323 60 113 3 202-31 317-54 143-29 241-21 374 9 86 19 145 22 208 8v65H0z" fill="url(#frontHill)"/>
+</svg>

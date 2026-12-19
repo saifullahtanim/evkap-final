@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "leaflet/dist/leaflet.css";
+import { AuthLocaleProvider } from "@/components/auth-locale";
 import { BrandTransitionProvider } from "@/components/brand-transition";
 import "./globals.css";
 
@@ -20,5 +21,5 @@ export const viewport: Viewport = {
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
-  return <html lang="en"><body><BrandTransitionProvider>{children}</BrandTransitionProvider></body></html>;
+  return <html lang="en"><body><AuthLocaleProvider><BrandTransitionProvider>{children}</BrandTransitionProvider></AuthLocaleProvider></body></html>;
 }

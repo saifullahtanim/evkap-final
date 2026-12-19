@@ -6,10 +6,17 @@ import { apiUrl, getApiAccessToken } from "@/lib/api-client";
 type DriverVehicle = {
   id: string;
   operational_status: "ONLINE" | "OFFLINE" | "CHARGING" | "DAMAGED";
+  duty_zone_id: string | null;
+  registration_no: string;
 };
 
 type PresenceResponse = { vehicle?: DriverVehicle | null; error?: string };
 type ApiResponse = { error?: string };
+export type DriverVehicleRegistration = {
+  registrationNo: string;
+  chassisNo: string;
+  motorNo: string;
+};
 
 function currentPosition() {
   return new Promise<GeolocationPosition>((resolve, reject) => {
@@ -36,6 +43,7 @@ function positionErrorMessage(error: unknown) {
 
 export function useDriverPresence(enabled: boolean) {
   const [vehicleId, setVehicleId] = useState("");
+  const [dutyZoneId, setDutyZoneId] = useState("");
   const [online, setOnline] = useState(false);
   const [isLoading, setIsLoading] = useState(enabled);
   const [isUpdating, setIsUpdating] = useState(false);
@@ -59,20 +67,26 @@ export function useDriverPresence(enabled: boolean) {
   const updatePresence = useCallback(async (
     accessToken: string,
     status: "ONLINE" | "OFFLINE",
-    assignedVehicleId = vehicleId,
+    assignedVehicleId: string,
+    selectedDutyZoneId?: string,
   ) => {
-    if (!assignedVehicleId) throw new Error("No vehicle is assigned to this driver yet. Ask your administrator to assign one.");
+    if (!assignedVehicleId) throw new Error("Register your vehicle before starting a driver shift.");
+    if (status === "ONLINE" && !selectedDutyZoneId) throw new Error("Choose your duty area before going online.");
     const response = await fetch(apiUrl("/api/vehicles/presence"), {
       method: "POST",
       headers: {
         Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ vehicleId: assignedVehicleId, status }),
+      body: JSON.stringify({
+        vehicleId: assignedVehicleId,
+        status,
+        ...(selectedDutyZoneId ? { dutyZoneId: selectedDutyZoneId } : {}),
+      }),
     });
     const result = await response.json() as ApiResponse;
     if (!response.ok) throw new Error(result.error ?? "Driver availability could not be updated.");
-  }, [vehicleId]);
+  }, []);
 
   const sendPosition = useCallback(async (position: GeolocationPosition, accessToken: string) => {
     const now = Date.now();
@@ -93,7 +107,7 @@ export function useDriverPresence(enabled: boolean) {
     if (!response.ok) throw new Error(result.error ?? "Your current zone could not be updated.");
   }, []);
 
-  const goOfflineAfterGpsFailure = useCallback(async (trackingError: unknown, assignedVehicleId = vehicleId) => {
+  const goOfflineAfterGpsFailure = useCallback(async (trackingError: unknown, assignedVehicleId: string) => {
     const message = positionErrorMessage(trackingError);
     stopTracking();
     setOnline(false);
@@ -107,7 +121,7 @@ export function useDriverPresence(enabled: boolean) {
       const detail = offlineError instanceof Error ? offlineError.message : "availability could not be changed.";
       setError(`${message} The backend could not confirm that you are offline: ${detail}`);
     }
-  }, [stopTracking, updatePresence, vehicleId]);
+  }, [stopTracking, updatePresence]);
 
   const startTracking = useCallback((accessToken: string, assignedVehicleId: string) => {
     if (!navigator.geolocation) throw new Error("This device does not support GPS location.");
@@ -150,8 +164,15 @@ export function useDriverPresence(enabled: boolean) {
         assignedVehicle = result.vehicle ?? null;
         if (!active) return;
         setVehicleId(assignedVehicle?.id ?? "");
+        setDutyZoneId(assignedVehicle?.duty_zone_id ?? "");
         if (assignedVehicle?.operational_status !== "ONLINE") {
           setOnline(false);
+          return;
+        }
+        if (!assignedVehicle.duty_zone_id) {
+          await updatePresence(accessToken, "OFFLINE", assignedVehicle.id);
+          setOnline(false);
+          setError("Choose a duty area before going online.");
           return;
         }
 
@@ -197,20 +218,21 @@ export function useDriverPresence(enabled: boolean) {
     try {
       const accessToken = await getApiAccessToken();
       if (online) {
-        await updatePresence(accessToken, "OFFLINE");
+        await updatePresence(accessToken, "OFFLINE", vehicleId);
         stopTracking();
         setOnline(false);
         return;
       }
 
+      if (!dutyZoneId) throw new Error("Choose your duty area before going online.");
       const position = await currentPosition();
-      await updatePresence(accessToken, "ONLINE");
+      await updatePresence(accessToken, "ONLINE", vehicleId, dutyZoneId);
       try {
         await sendPosition(position, accessToken);
         startTracking(accessToken, vehicleId);
       } catch (trackingError) {
         stopTracking();
-        await updatePresence(accessToken, "OFFLINE");
+        await updatePresence(accessToken, "OFFLINE", vehicleId);
         throw trackingError;
       }
       setOnline(true);
@@ -219,14 +241,59 @@ export function useDriverPresence(enabled: boolean) {
     } finally {
       setIsUpdating(false);
     }
-  }, [isUpdating, online, sendPosition, startTracking, stopTracking, updatePresence, vehicleId]);
+  }, [dutyZoneId, isUpdating, online, sendPosition, startTracking, stopTracking, updatePresence, vehicleId]);
+
+  const changeDutyZone = useCallback(async (nextDutyZoneId: string) => {
+    if (!nextDutyZoneId || !vehicleId || online || isUpdating) return;
+    setError("");
+    setIsUpdating(true);
+    try {
+      const accessToken = await getApiAccessToken();
+      await updatePresence(accessToken, "OFFLINE", vehicleId, nextDutyZoneId);
+      setDutyZoneId(nextDutyZoneId);
+    } catch (updateError) {
+      setError(updateError instanceof Error ? updateError.message : "Duty area could not be updated.");
+    } finally {
+      setIsUpdating(false);
+    }
+  }, [isUpdating, online, updatePresence, vehicleId]);
+
+  const registerVehicle = useCallback(async (registration: DriverVehicleRegistration) => {
+    if (vehicleId) throw new Error("A vehicle is already registered for your account.");
+    setError("");
+    setIsUpdating(true);
+    try {
+      const response = await fetch(apiUrl("/api/vehicles/register"), {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${await getApiAccessToken()}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(registration),
+      });
+      const result = await response.json() as PresenceResponse;
+      if (!response.ok || !result.vehicle) throw new Error(result.error ?? "Your vehicle could not be registered.");
+      setVehicleId(result.vehicle.id);
+      setDutyZoneId(result.vehicle.duty_zone_id ?? "");
+      setOnline(false);
+      return result.vehicle;
+    } catch (registrationError) {
+      setError(registrationError instanceof Error ? registrationError.message : "Your vehicle could not be registered.");
+      throw registrationError;
+    } finally {
+      setIsUpdating(false);
+    }
+  }, [vehicleId]);
 
   return {
     online,
     vehicleId,
+    dutyZoneId,
     isLoading,
     isUpdating,
     error,
     toggleOnline,
+    changeDutyZone,
+    registerVehicle,
   };
 }

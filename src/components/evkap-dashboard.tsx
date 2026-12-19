@@ -8,9 +8,11 @@ import {
   BatteryCharging,
   Bell,
   Bike,
+  CalendarDays,
   CarFront,
   Check,
   ChevronDown,
+  CircleCheck,
   Clock3,
   Download,
   Filter,
@@ -36,10 +38,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ProfileEditor } from "@/components/profile-editor";
 import { ProjectLogo } from "@/components/project-logo";
-import { useBrandTransition } from "@/components/brand-transition";
 import { RoleApplicationsManager } from "@/components/role-applications-manager";
 import { ServiceLocationsManager } from "@/components/service-locations-manager";
-import { useDriverPresence } from "@/hooks/use-driver-presence";
+import { SuperAdminOverview } from "@/components/super-admin-overview";
+import { useAuthLocale } from "@/components/auth-locale";
+import { useDriverPresence, type DriverVehicleRegistration } from "@/hooks/use-driver-presence";
 import type { AccountProfile, AccountRole } from "@/lib/account";
 import { apiUrl, authenticatedApiFetch, getApiAccessToken } from "@/lib/api-client";
 import {
@@ -99,6 +102,7 @@ type DashboardPayload = {
     id: string;
     assigned_driver_id: string | null;
     current_zone_id: string | null;
+    duty_zone_id: string | null;
     registration_no: string;
     operational_status: string;
     last_lat: number | null;
@@ -300,8 +304,8 @@ const demoPaymentMethods: { id: DemoPaymentMethod; label: string; detail: string
 const navByRole: Record<Role, Tab[]> = {
   Passenger: ["Overview", "Live zones", "My rides", "Safety & SOS"],
   Driver: ["Overview", "Live zones", "My rides", "Safety & SOS"],
-  "Community admin": ["Overview", "Locations", "Access requests", "Fleet", "Routes & fares", "Safety & SOS"],
-  "Super admin": ["Overview", "Locations", "Access requests", "Fleet", "Routes & fares", "Safety & SOS"],
+  "Community admin": ["Overview", "My rides", "Locations", "Access requests", "Fleet", "Routes & fares", "Safety & SOS"],
+  "Super admin": ["Overview", "My rides", "Locations", "Access requests", "Fleet", "Routes & fares", "Safety & SOS"],
 };
 
 const iconForTab: Record<Tab, typeof Activity> = {
@@ -320,7 +324,8 @@ function money(amount: number) {
 }
 
 function StatusPill({ status }: { status: string }) {
-  return <span className={`status-pill status-${status.toLowerCase().replaceAll(" ", "-")}`}><i />{status}</span>;
+  const { t } = useAuthLocale();
+  return <span className={`status-pill status-${status.toLowerCase().replaceAll(" ", "-")}`}><i />{t(status)}</span>;
 }
 
 function roleFromProfile(role: AccountProfile["role"]): Role {
@@ -345,8 +350,8 @@ function formatDistance(distanceMeters: number) {
 }
 
 export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
+  const { language, setLanguage, t } = useAuthLocale();
   const router = useRouter();
-  const { showTransition } = useBrandTransition();
   const [account, setAccount] = useState(profile);
   const role = roleFromProfile(account.role);
   const driverPresence = useDriverPresence(role === "Driver");
@@ -363,9 +368,11 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   const [pickupLocationLoading, setPickupLocationLoading] = useState(false);
   const [mapSelectionTarget, setMapSelectionTarget] = useState<RidePlaceTarget | null>(null);
   const [toast, setToast] = useState("");
+  const [unreadRideUpdates, setUnreadRideUpdates] = useState(0);
   const [accountMenu, setAccountMenu] = useState(false);
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [vehicleDialogOpen, setVehicleDialogOpen] = useState(false);
+  const [driverVehicleDialogOpen, setDriverVehicleDialogOpen] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<DemoPaymentMethod>("BKASH");
@@ -381,6 +388,7 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   const [roadRoutesLoading, setRoadRoutesLoading] = useState(false);
   const [roadRoutesError, setRoadRoutesError] = useState("");
   const areaStorageKey = `evkap-service-location:${account.id}`;
+  const rideStatusSnapshot = useRef<Map<string, string> | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -396,6 +404,31 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
         const result = await response.json() as DashboardPayload & { error?: string };
         if (!response.ok) throw new Error(result.error ?? "Dashboard data could not be loaded.");
         if (active) {
+          const previousStatuses = rideStatusSnapshot.current;
+          const newlyAcceptedRides = previousStatuses
+            ? result.rides.filter((ride) => (
+              previousStatuses.get(ride.id) === "REQUESTED"
+              && ["ACCEPTED", "IN_PROGRESS", "COMPLETED"].includes(ride.status)
+            ))
+            : [];
+          const recipientRides = role === "Passenger"
+            ? newlyAcceptedRides.filter((ride) => ride.passenger_id === account.id)
+            : role === "Community admin" || role === "Super admin"
+              ? newlyAcceptedRides
+              : [];
+          const acceptedRide = recipientRides[0];
+          if (acceptedRide) {
+            const rideLabel = acceptedRide.receipt_code ?? `EV-${acceptedRide.id.slice(0, 8).toUpperCase()}`;
+            const driverName = result.profiles.find((member) => member.id === acceptedRide.driver_id)?.full_name ?? "A driver";
+            const passengerName = result.profiles.find((member) => member.id === acceptedRide.passenger_id)?.full_name ?? "A passenger";
+            setUnreadRideUpdates((count) => count + recipientRides.length);
+            setToast(role === "Passenger"
+              ? `Your ride ${rideLabel} was accepted by ${driverName}.`
+              : recipientRides.length > 1
+                ? `${recipientRides.length} ride requests were accepted. Open Ride dispatch for details.`
+                : `${rideLabel} for ${passengerName} was accepted by ${driverName}.`);
+          }
+          rideStatusSnapshot.current = new Map(result.rides.map((ride) => [ride.id, ride.status]));
           setModel(mapDashboardModel(result, account.id));
           setDashboardError("");
         }
@@ -748,10 +781,8 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
         showToast("Could not sign out. Please try again.");
         return;
       }
-      const transition = showTransition(2000);
       router.replace("/login");
       router.refresh();
-      await transition;
     } catch (error) {
       showToast(error instanceof Error ? error.message : "Could not sign out. Please try again.");
     }
@@ -763,7 +794,7 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
       return;
     }
     if (status === "Accepted" && !driverPresence.vehicleId) {
-      showToast("Ask your administrator to assign a vehicle before accepting rides.");
+      showToast("Register your vehicle before accepting ride requests.");
       return;
     }
 
@@ -906,6 +937,9 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
         paymentMethod: result.payment.payment_method,
       };
       setModel((current) => ({ ...current, rides: [ride, ...current.rides] }));
+      const knownRideStatuses = rideStatusSnapshot.current ?? new Map<string, string>();
+      knownRideStatuses.set(ride.id, "REQUESTED");
+      rideStatusSnapshot.current = knownRideStatuses;
       setPaymentDialogOpen(false);
       showToast("Ride request sent to dispatch. Demo payment only; no money was transferred.");
     } catch (error) {
@@ -920,10 +954,15 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
       showToast("Select a valid service area before sending SOS.");
       return;
     }
+    const activeRide = role === "Passenger"
+      ? model.rides.find((ride) => ride.passenger === "You" && isActiveRide(ride))
+      : role === "Driver"
+        ? model.rides.find((ride) => ride.driverId === account.id && isActiveRide(ride))
+        : undefined;
     try {
       const response = await authenticatedApiFetch("/api/sos", {
         method: "POST",
-        body: JSON.stringify({ zoneId: location.id }),
+        body: JSON.stringify({ zoneId: location.id, ...(activeRide ? { rideId: activeRide.id } : {}) }),
       });
       const result = await response.json() as { alert?: { id: string; created_at: string; status: string }; error?: string };
       if (!response.ok || !result.alert) throw new Error(result.error ?? "SOS alert could not be submitted.");
@@ -989,6 +1028,25 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
     }));
     showToast("Vehicle registered in the community database.");
   };
+  const registerOwnVehicle = async (input: DriverVehicleRegistration) => {
+    const vehicle = await driverPresence.registerVehicle(input);
+    setModel((current) => ({
+      ...current,
+      vehicles: [{
+        id: vehicle.id,
+        driver: account.fullName,
+        assignedDriverId: account.id,
+        zone: "Unassigned",
+        status: "Offline",
+        battery: null,
+        registration: vehicle.registration_no,
+        latitude: null,
+        longitude: null,
+        lastSeenAt: null,
+      }, ...current.vehicles],
+    }));
+    showToast("Your vehicle is registered. Choose a duty area before going online.");
+  };
   const updateFare = async (routeId: string, fare: number) => {
     try {
       const response = await authenticatedApiFetch("/api/admin/routes", {
@@ -1011,6 +1069,7 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   const shellRole = role.toLowerCase().replaceAll(" ", "-");
   const openTab = (next: Tab) => {
     setTab(next);
+    if (next === "My rides") setUnreadRideUpdates(0);
     setMobileMenu(false);
   };
   const requestedRide = role === "Driver"
@@ -1029,43 +1088,55 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
           <div className="community-label"><strong>Dhaka City Network</strong><span>Bangladesh</span></div>
           <ChevronDown size={15} />
         </div>
-        <div className="side-label">WORKSPACE</div>
-        <nav className="side-nav" aria-label="Main navigation">
+        <div className="side-label">{t("WORKSPACE")}</div>
+        <nav className="side-nav" aria-label={t("Main navigation")}>
           {nav.map((item) => {
             const Icon = iconForTab[item];
+            const label = item === "My rides" && (role === "Community admin" || role === "Super admin") ? "Ride dispatch" : item;
             return <button className={`nav-item ${tab === item ? "nav-active" : ""}`} key={item} onClick={() => openTab(item)}>
-              <Icon size={18} strokeWidth={1.8} /><span>{item}</span>
+              <Icon size={18} strokeWidth={1.8} /><span>{t(label)}</span>
               {item === "Safety & SOS" && model.alerts.some((alert) => alert.status === "Open") && <i className="nav-alert" />}
             </button>;
           })}
         </nav>
         <div className="sidebar-bottom">
-          <button className="nav-item settings-link" onClick={openProfileEditor}><Settings size={18} /><span>Profile settings</span></button>
-          <div className="profile-mini"><div className="profile-avatar">{initials(account.fullName)}</div><div className="profile-meta"><strong>{account.fullName}</strong><span>{role}</span></div><button className="icon-button profile-more" aria-label="Edit profile" onClick={openProfileEditor}><MoreHorizontal size={18} /></button></div>
+          <button className="nav-item settings-link" onClick={openProfileEditor}><Settings size={18} /><span>{t("Profile settings")}</span></button>
+          <div className="profile-mini"><div className="profile-avatar">{initials(account.fullName)}</div><div className="profile-meta"><strong>{account.fullName}</strong><span>{t(role)}</span></div><button className="icon-button profile-more" aria-label={t("Edit profile")} onClick={openProfileEditor}><MoreHorizontal size={18} /></button></div>
         </div>
       </aside>
 
       <main className="main-area">
         <header className="topbar">
-          <button className="icon-button mobile-menu-button" aria-label="Open menu" onClick={() => setMobileMenu((value) => !value)}><Menu size={20} /></button>
+          <button className="icon-button mobile-menu-button" aria-label={t("Open menu")} onClick={() => setMobileMenu((value) => !value)}><Menu size={20} /></button>
           <Link href="/" className="mini-brand" aria-label="EVkap home"><ProjectLogo className="brand-logo-mini" priority /></Link>
-          <div className="breadcrumbs"><span>Workspace</span><span className="crumb-slash">/</span><strong>{tab}</strong></div>
+          <div className="breadcrumbs"><span>{t("Workspace")}</span><span className="crumb-slash">/</span><strong>{t(tab === "My rides" && (role === "Community admin" || role === "Super admin") ? "Ride dispatch" : tab)}</strong></div>
           <div className="topbar-actions">
-            <button className="icon-button notification-button" aria-label="Notifications" onClick={() => openTab("Safety & SOS")}><Bell size={18} /><i /></button>
+            <div className="auth-language-switch dashboard-language-switch" role="group" aria-label={t("Language")}>
+              <button type="button" className={language === "en" ? "selected" : ""} aria-pressed={language === "en"} onClick={() => setLanguage("en")}>EN</button>
+              <button type="button" className={language === "bn" ? "selected" : ""} aria-pressed={language === "bn"} onClick={() => setLanguage("bn")}>বাংলা</button>
+            </div>
+            <button
+              className={`icon-button notification-button ${unreadRideUpdates ? "notification-button-unread" : ""}`}
+              aria-label={t("Ride updates")}
+              onClick={() => openTab("My rides")}
+            >
+              <Bell size={18} />
+              {unreadRideUpdates > 0 && <i />}
+            </button>
             <div className="role-picker-wrap">
-              <button className="role-picker" aria-expanded={accountMenu} aria-label={`Account menu, ${role}`} onClick={() => setAccountMenu((value) => !value)}><span className="role-dot" />{role}<ChevronDown size={14} /></button>
-              {accountMenu && <div className="account-menu" role="menu"><div className="account-menu-header"><strong>{account.fullName}</strong><span>{account.email}</span></div><button role="menuitem" onClick={openProfileEditor}><UserRound size={15} /> Edit profile</button><button role="menuitem" onClick={signOut}><LogOut size={15} /> Sign out</button></div>}
+              <button className="role-picker" aria-expanded={accountMenu} aria-label={t("Account menu for role").replace("{role}", t(role))} onClick={() => setAccountMenu((value) => !value)}><span className="role-dot" />{t(role)}<ChevronDown size={14} /></button>
+              {accountMenu && <div className="account-menu" role="menu"><div className="account-menu-header"><strong>{account.fullName}</strong><span>{account.email}</span></div><button role="menuitem" onClick={openProfileEditor}><UserRound size={15} /> {t("Edit profile")}</button><button role="menuitem" onClick={signOut}><LogOut size={15} /> {t("Sign out")}</button></div>}
             </div>
           </div>
         </header>
 
         <div className="page-content">
-          {(role === "Passenger" || role === "Driver") && <div className="service-area-control"><label><MapPin size={16} /><span>Service area</span><select aria-label="Select service area" value={selectedLocation?.nameEn ?? ""} disabled={pickupLocationLoading} onChange={(event) => setFrom(event.target.value)}>{serviceLocations.map((location) => <option key={location.id} value={location.nameEn}>{location.nameEn}</option>)}</select><ChevronDown size={14} /></label></div>}
+          {(role === "Passenger" || role === "Driver") && <div className="service-area-control"><label><MapPin size={16} /><span>{t("Service area")}</span><select aria-label={t("Select service area")} value={selectedLocation?.nameEn ?? ""} disabled={pickupLocationLoading} onChange={(event) => setFrom(event.target.value)}>{serviceLocations.map((location) => <option key={location.id} value={location.nameEn}>{t(location.nameEn)}</option>)}</select><ChevronDown size={14} /></label></div>}
           <section className="welcome-row">
-            <div><div className="eyebrow"><span className="live-dot" /> COMMUNITY NETWORK ACTIVE</div><h1>{greeting(role)}, {account.fullName.trim().split(/\s+/)[0] || "there"} <span className="wave">✦</span></h1><p>{welcomeCopy(role, tab)}</p></div>
+            <div><div className="eyebrow"><span className="live-dot" /> {t("COMMUNITY NETWORK ACTIVE")}</div><h1>{t(greeting(role))}, {account.fullName.trim().split(/\s+/)[0] || t("there")} <span className="wave">✦</span></h1><p>{t(welcomeCopy(role, tab))}</p></div>
           </section>
-          {dashboardLoading && <p className="dashboard-loading" role="status">Loading live workspace data…</p>}
-          {dashboardError && <p className="dashboard-error" role="alert">{dashboardError}</p>}
+          {dashboardLoading && <p className="dashboard-loading" role="status">{t("Loading your workspace…")}</p>}
+          {dashboardError && <p className="dashboard-error" role="alert">{t(dashboardError)}</p>}
 
           {role === "Passenger" && tab === "Overview" && <PassengerOverview
             model={model}
@@ -1093,18 +1164,37 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
             onTrack={() => openTab("My rides")}
             onSos={triggerSos}
           />}
-          {role === "Driver" && tab === "Overview" && <DriverOverview model={model} locations={serviceLocations} activeLocation={selectedLocation} assignedVehicle={model.vehicles.find((vehicle) => vehicle.id === driverPresence.vehicleId)} online={driverPresence.online} availabilityBusy={driverPresence.isLoading || driverPresence.isUpdating} hasVehicle={Boolean(driverPresence.vehicleId)} onToggleOnline={driverPresence.toggleOnline} requestedRide={requestedRide} currentRide={currentRide} onAccept={(id) => updateRide(id, "Accepted")} onStart={(id) => updateRide(id, "In progress")} onViaStop={checkViaStop} onComplete={(id) => updateRide(id, "Completed")} onSos={triggerSos} />}
-          {(role === "Community admin" || role === "Super admin") && tab === "Overview" && <AdminOverview model={model} locationCount={serviceLocations.length} onFleet={() => openTab("Fleet")} onAlerts={() => openTab("Safety & SOS")} />}
+          {role === "Driver" && tab === "Overview" && <DriverOverview
+            model={model}
+            locations={serviceLocations}
+            activeLocation={selectedLocation}
+            assignedVehicle={model.vehicles.find((vehicle) => vehicle.id === driverPresence.vehicleId)}
+            dutyZoneId={driverPresence.dutyZoneId}
+            online={driverPresence.online}
+            availabilityBusy={driverPresence.isLoading || driverPresence.isUpdating}
+            hasVehicle={Boolean(driverPresence.vehicleId)}
+            onDutyZoneChange={driverPresence.changeDutyZone}
+            onRegisterVehicle={() => setDriverVehicleDialogOpen(true)}
+            onToggleOnline={driverPresence.toggleOnline}
+            requestedRide={requestedRide}
+            currentRide={currentRide}
+            onAccept={(id) => updateRide(id, "Accepted")}
+            onStart={(id) => updateRide(id, "In progress")}
+            onViaStop={checkViaStop}
+            onComplete={(id) => updateRide(id, "Completed")}
+            onSos={triggerSos}
+          />}
+          {(role === "Community admin" || role === "Super admin") && tab === "Overview" && <AdminOverview role={role} model={model} locationCount={serviceLocations.length} onFleet={() => openTab("Fleet")} onAlerts={() => openTab("Safety & SOS")} onRides={() => openTab("My rides")} />}
           {tab === "Live zones" && <ZonesView model={model} locations={serviceLocations} activeLocation={selectedLocation} />}
           {tab === "Locations" && <ServiceLocationsManager />}
           {tab === "Access requests" && <RoleApplicationsManager />}
-          {tab === "My rides" && <RidesView role={role} model={model} onAccept={(id) => updateRide(id, "Accepted")} onStart={(id) => updateRide(id, "In progress")} onViaStop={checkViaStop} onComplete={(id) => updateRide(id, "Completed")} onSos={triggerSos} />}
+          {tab === "My rides" && <RidesView role={role} model={model} onAccept={(id) => updateRide(id, "Accepted")} onStart={(id) => updateRide(id, "In progress")} onViaStop={checkViaStop} onComplete={(id) => updateRide(id, "Completed")} onBook={() => openTab("Overview")} onSafety={() => openTab("Safety & SOS")} />}
           {tab === "Fleet" && <FleetView model={model} onAdd={addVehicle} />}
           {tab === "Routes & fares" && <RoutesView model={model} setFare={updateFare} role={role} />}
-          {tab === "Safety & SOS" && <SafetyView model={model} role={role} onSos={triggerSos} onResolve={resolveAlert} />}
+          {tab === "Safety & SOS" && <SafetyView accountId={account.id} model={model} role={role} serviceArea={from} onSos={triggerSos} onResolve={resolveAlert} />}
         </div>
         {(role === "Passenger" || role === "Driver") && <nav className="ride-bottom-nav" aria-label="Ride app navigation">{nav.map((item) => { const Icon = iconForTab[item]; const label = item === "Overview" ? "Home" : item === "Live zones" ? "Map" : item === "My rides" ? "Rides" : "Safety"; return <button className={tab === item ? "ride-nav-active" : ""} key={item} onClick={() => openTab(item)}><Icon size={18} /><span>{label}</span></button>; })}</nav>}
-        <footer className="footer"><span><span className="footer-leaf"><Leaf size={13} /></span> Moving communities, one clean ride at a time.</span><span><ProjectLogo className="brand-logo-dashboard-footer" /><i /> v1.0.0</span></footer>
+        <footer className="footer"><span><span className="footer-leaf"><Leaf size={13} /></span> Moving communities, one clean ride at a time.</span><span><Link aria-label="EVkap home" href="/"><ProjectLogo className="brand-logo-dashboard-footer" /></Link><i /> v1.0.0</span></footer>
       </main>
       {toast && <div className="toast"><span className="toast-check"><Check size={15} /></span>{toast}<button aria-label="Dismiss notification" onClick={() => setToast("")}><X size={15} /></button></div>}
       {mobileMenu && <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setMobileMenu(false)} />}
@@ -1115,6 +1205,10 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
         locations={serviceLocations}
         onClose={() => setVehicleDialogOpen(false)}
         onSave={registerVehicle}
+      />}
+      {driverVehicleDialogOpen && <DriverVehicleDialog
+        onClose={() => setDriverVehicleDialogOpen(false)}
+        onSave={registerOwnVehicle}
       />}
     </div>
   );
@@ -1161,7 +1255,8 @@ function welcomeCopy(role: Role, tab: Tab) {
 }
 
 function MetricCard({ label, value, detail, icon: Icon, tone = "green", trend }: { label: string; value: string; detail: string; icon: typeof Activity; tone?: string; trend?: string }) {
-  return <article className="metric-card"><div className="metric-top"><span>{label}</span><span className={`metric-icon ${tone}`}><Icon size={17} /></span></div><div className="metric-value">{value}</div><div className="metric-foot">{trend && <span className="trend"><ArrowUpRight size={13} />{trend}</span>}<span>{detail}</span></div></article>;
+  const { t } = useAuthLocale();
+  return <article className="metric-card"><div className="metric-top"><span>{t(label)}</span><span className={`metric-icon ${tone}`}><Icon size={17} /></span></div><div className="metric-value">{value}</div><div className="metric-foot">{trend && <span className="trend"><ArrowUpRight size={13} />{t(trend)}</span>}<span>{t(detail)}</span></div></article>;
 }
 
 function PassengerOverview({
@@ -1278,7 +1373,7 @@ function PassengerOverview({
         <div className="map-location-chip"><MapPin size={16} /><span>Pickup location<strong>{pickupPlace?.name ?? from}</strong></span></div>
         <div className="map-vehicle-chip"><CarFront size={16} /><span>{availableVehicles.length} vehicles online</span></div>
       </div>
-      <div className="ride-map-footer"><div><span className="map-footer-icon"><Zap size={17} /></span><span><strong>{nearestVehicle ? `Nearest online vehicle · ${nearestDistance} away` : "No drivers online yet"}</strong><small>{nearestVehicle ? "Live GPS position · final assignment is confirmed by the nearest available driver" : "You can still request a ride; it will queue until a driver is online."}</small></span></div>{selectedLocation && <a className="map-details-link" href={`https://www.google.com/maps/search/?api=1&query=${selectedLocation.latitude},${selectedLocation.longitude}`} target="_blank" rel="noreferrer">Area details <ArrowRight size={14} /></a>}</div>
+      <div className="ride-map-footer"><div><span className="map-footer-icon"><Zap size={17} /></span><span><strong>{nearestVehicle ? `Nearest online vehicle · ${nearestDistance} away` : "No drivers online yet"}</strong><small>{nearestVehicle ? "Live GPS position · pickup-area drivers are prioritized for matching" : "You can still request a ride; it will queue until a driver is online."}</small></span></div>{selectedLocation && <a className="map-details-link" href={`https://www.google.com/maps/search/?api=1&query=${selectedLocation.latitude},${selectedLocation.longitude}`} target="_blank" rel="noreferrer">Area details <ArrowRight size={14} /></a>}</div>
     </section>
 
     <section className="panel booking-panel ride-booking-sheet">
@@ -1336,13 +1431,13 @@ function PassengerOverview({
           <small className="traffic-data-note">Live traffic and jam reports are unavailable from free OSRM routing.</small>
         )}
       </div>
-      <div className="ride-option-card"><span className="ride-option-icon"><CarFront size={21} /></span><span className="ride-option-copy"><strong>Community EV</strong><small>Zone-based electric rickshaw</small></span><span className="ride-option-meta"><strong>{nearestDistance ?? "Queue"}</strong><small>{nearestVehicle ? "nearest pickup" : "driver search"}</small></span></div>
+      <div className="ride-option-card"><span className="ride-option-icon"><CarFront size={21} /></span><span className="ride-option-copy"><strong>Community EV</strong><small>Zone-based electric rickshaw</small></span><span className="ride-option-meta"><strong>{nearestDistance ?? "Queue"}</strong><small>{nearestVehicle ? "GPS distance" : "driver search"}</small></span></div>
       <div className="ride-estimate-row"><div><span>{sameAreaTrip ? "Estimated fare" : hasApprovedRoute ? "Approved route fare" : "Fare"}</span><strong>{hasApprovedRoute && (!sameAreaTrip || selectedRoadRoute) ? money(fare) : "—"} {hasApprovedRoute && (!sameAreaTrip || selectedRoadRoute) && <small>BDT</small>}</strong></div><div><span>Fare basis</span><strong>{sameAreaTrip ? "Road distance estimate" : hasApprovedRoute ? "Community route" : "Not available"}</strong></div></div>
 
       {sameAreaTrip && !hasDistinctSameAreaPoints && <p className="route-validation">Choose two different pickup and destination points in the selected area.</p>}
       {sameAreaTrip && hasDistinctSameAreaPoints && !hasApprovedRoute && <p className="route-validation">Same-area booking is not configured for this service area yet.</p>}
       {!hasApprovedRoute && !sameAreaTrip && <p className="route-validation">There is no approved community route for this trip yet.</p>}
-      {activeRide && <div className="active-trip-card"><div className="active-trip-heading"><span className="active-trip-indicator" /><span><strong>{activeRide.status === "Requested" ? "Finding your nearest driver" : activeRide.status === "Accepted" ? "Driver is on the way" : "Ride in progress"}</strong><small>Ride {activeRide.displayId ?? activeRide.id}</small></span><StatusPill status={activeRide.status} /></div><RideJourney ride={activeRide} />{activeRide.status === "Requested" && <div className="ride-search-status"><span className="live-dot" />{availableVehicles.length ? "Request is live. Searching for the closest available driver…" : "No drivers online yet. Your request will stay queued and update live."}</div>}{activeRide.driverName && <div className="matched-driver"><span className="driver-avatar">{activeRide.driverName.split(" ").map((part) => part[0]).join("")}</span><span><strong>{activeRide.driverName}</strong><small>{activeRide.vehicleId ?? "Community EV"}</small></span></div>}</div>}
+      {activeRide && <div className="active-trip-card"><div className="active-trip-heading"><span className="active-trip-indicator" /><span><strong>{activeRide.status === "Requested" ? "Finding an available driver" : activeRide.status === "Accepted" ? "Driver is on the way" : "Ride in progress"}</strong><small>Ride {activeRide.displayId ?? activeRide.id}</small></span><StatusPill status={activeRide.status} /></div><RideJourney ride={activeRide} />{activeRide.status === "Requested" && <div className="ride-search-status"><span className="live-dot" />{availableVehicles.length ? "Matching pickup-area drivers first, then eligible drivers in other areas…" : "No drivers online yet. Your request will stay queued and update live."}</div>}{activeRide.driverName && <div className="matched-driver"><span className="driver-avatar">{activeRide.driverName.split(" ").map((part) => part[0]).join("")}</span><span><strong>{activeRide.driverName}</strong><small>{activeRide.vehicleId ?? "Community EV"}</small></span></div>}</div>}
 
       <button className="button-primary book-button ride-book-button" onClick={activeRide ? onTrack : onBook} disabled={!activeRide && !canBookRide}>{activeRide ? "Track your ride" : "Find an EV"} <ArrowRight size={17} /></button>
       <div className="booking-support-row"><span><Shield size={14} /> Estimate only · Final fare uses approved route</span></div>
@@ -1358,9 +1453,10 @@ function RideJourney({ ride, showPaymentDetails = true }: { ride: Ride; showPaym
   return <div className="ride-journey"><div className="journey-visual"><span className="journey-dot start" /><span className="journey-track" /><span className="journey-dot end" /></div><div className="journey-stops"><div><strong>{ride.from}</strong><span>Pickup point</span></div><div><strong>{ride.to}</strong><span>Drop-off · {money(ride.fare)}{paymentLabel ? ` · ${paymentLabel} simulated` : ""}</span></div></div><div className="journey-status"><StatusPill status={ride.status} /><span>{ride.time}</span></div></div>;
 }
 
-function DriverOverview({ model, locations, activeLocation, assignedVehicle, online, availabilityBusy, hasVehicle, onToggleOnline, requestedRide, currentRide, onAccept, onStart, onViaStop, onComplete, onSos }: { model: DemoState; locations: ServiceLocation[]; activeLocation?: ServiceLocation; assignedVehicle?: Vehicle; online: boolean; availabilityBusy: boolean; hasVehicle: boolean; onToggleOnline: () => void; requestedRide?: Ride; currentRide?: Ride; onAccept: (id: string) => void; onStart: (id: string) => void; onViaStop: (id: string) => void; onComplete: (id: string) => void; onSos: () => void }) {
+function DriverOverview({ model, locations, activeLocation, assignedVehicle, dutyZoneId, online, availabilityBusy, hasVehicle, onDutyZoneChange, onRegisterVehicle, onToggleOnline, requestedRide, currentRide, onAccept, onStart, onViaStop, onComplete, onSos }: { model: DemoState; locations: ServiceLocation[]; activeLocation?: ServiceLocation; assignedVehicle?: Vehicle; dutyZoneId: string; online: boolean; availabilityBusy: boolean; hasVehicle: boolean; onDutyZoneChange: (zoneId: string) => void; onRegisterVehicle: () => void; onToggleOnline: () => void; requestedRide?: Ride; currentRide?: Ride; onAccept: (id: string) => void; onStart: (id: string) => void; onViaStop: (id: string) => void; onComplete: (id: string) => void; onSos: () => void }) {
   const mapRide = currentRide ?? requestedRide;
-  const mapArea = mapRide?.fromArea ?? activeLocation?.nameEn ?? locations[0]?.nameEn;
+  const dutyArea = locations.find((location) => location.id === dutyZoneId);
+  const mapArea = mapRide?.fromArea ?? dutyArea?.nameEn ?? activeLocation?.nameEn ?? locations[0]?.nameEn;
   const pickupLocation = locations.find((location) => location.nameEn === requestedRide?.fromArea);
   const pickupPoint = requestedRide?.pickupPlace;
   const distanceToPickup = requestedRide && pickupLocation
@@ -1382,12 +1478,14 @@ function DriverOverview({ model, locations, activeLocation, assignedVehicle, onl
     ? "You're currently offline."
     : currentRide?.status === "In progress"
       ? "Your trip is in progress."
-      : currentRide ? "Your pickup is confirmed." : "You're ready for nearby rides.";
+      : currentRide ? "Your pickup is confirmed." : `You're ready for ${dutyArea?.nameEn ?? "ride requests"}.`;
   const shiftDescription = !hasVehicle
-    ? "Ask your administrator to assign a vehicle before going online."
+    ? "Register your own vehicle to start receiving ride requests."
+    : !dutyArea
+      ? "Choose the area where you plan to work before going online."
     : online
-      ? "Your location is shared while you're online and the app is open."
-      : "Go online when you're ready to receive nearby ride requests.";
+      ? "Your location is shared while online. Pickup-area drivers get priority; other areas are the fallback."
+      : "Choose your duty area, then go online when you're ready to receive requests.";
 
   return <>
     <section className="driver-status-card" data-shift-state={online ? "online" : "offline"}>
@@ -1400,11 +1498,22 @@ function DriverOverview({ model, locations, activeLocation, assignedVehicle, onl
         <span className={`driver-shift-state ${online ? "driver-shift-state-online" : ""}`} aria-live="polite">
           <i />{online ? "ONLINE" : "OFFLINE"}
         </span>
+        <label className="driver-duty-area">
+          <span>Duty area</span>
+          <select
+            value={dutyArea?.id ?? ""}
+            disabled={!hasVehicle || online || availabilityBusy || locations.length === 0}
+            onChange={(event) => onDutyZoneChange(event.target.value)}
+          >
+            <option value="">Choose an area</option>
+            {locations.map((location) => <option key={location.id} value={location.id}>{location.nameEn}</option>)}
+          </select>
+        </label>
         <button
           type="button"
           className={`driver-shift-button ${online ? "driver-shift-button-online" : ""}`}
           onClick={onToggleOnline}
-          disabled={availabilityBusy || !hasVehicle}
+          disabled={availabilityBusy || !hasVehicle || !dutyArea}
           aria-pressed={online}
         >
           <Zap size={17} />
@@ -1420,10 +1529,10 @@ function DriverOverview({ model, locations, activeLocation, assignedVehicle, onl
       <MetricCard
         label="Ride status"
         value={rideStatus}
-        detail={requestedRide ? "Nearby request ready to review" : currentRide ? "Your current trip" : online ? "Waiting for ride requests" : "Go online to receive requests"}
+        detail={requestedRide ? "Ride request ready to review" : currentRide ? "Your current trip" : online ? "Waiting for ride requests" : "Go online to receive requests"}
         icon={Activity}
       />
-      <MetricCard label="Assigned battery" value={assignedVehicle?.battery == null ? "—" : `${assignedVehicle.battery}%`} detail={assignedVehicle?.registration ?? "No vehicle assigned"} icon={BatteryCharging} tone="amber" />
+      <MetricCard label="Vehicle battery" value={assignedVehicle?.battery == null ? "—" : `${assignedVehicle.battery}%`} detail={assignedVehicle?.registration ?? "Register your vehicle"} icon={BatteryCharging} tone="amber" />
     </div>
 
     <div className="driver-work-grid">
@@ -1431,8 +1540,8 @@ function DriverOverview({ model, locations, activeLocation, assignedVehicle, onl
         <div className="panel-heading compact">
           <div>
             <span className="section-kicker">RIDE DESK</span>
-            <h2>{currentRide ? "Your active trip" : requestedRide ? "A nearby ride request" : "Trip requests"}</h2>
-            <p>{currentRide ? "Follow the trip and update each step." : requestedRide ? "Review the route and fare before accepting." : online ? "New requests will appear here as drivers are matched." : "Go online to receive nearby ride requests."}</p>
+            <h2>{currentRide ? "Your active trip" : requestedRide ? "A ride request" : "Trip requests"}</h2>
+            <p>{currentRide ? "Follow the trip and update each step." : requestedRide ? "Review the route and fare before accepting." : online ? "Pickup-area drivers are prioritized; other areas are the fallback." : "Choose your duty area and go online to receive requests."}</p>
           </div>
           <span className={`driver-feed-badge ${online ? "driver-feed-badge-live" : ""}`}><i />{online ? "LIVE" : "OFFLINE"}</span>
         </div>
@@ -1482,8 +1591,9 @@ function DriverOverview({ model, locations, activeLocation, assignedVehicle, onl
           <div className={`driver-standby ${online ? "driver-standby-online" : ""}`}>
             <span className="driver-standby-icon">{online ? <Activity size={21} /> : <Zap size={21} />}</span>
             <div>
-              <strong>{online ? "You're ready for your next ride" : hasVehicle ? "Your next shift starts when you go online" : "A vehicle assignment is required"}</strong>
-              <p>{online ? "We'll show the pickup, destination and fare as soon as a nearby request is matched." : hasVehicle ? "Go online when you're ready to receive nearby ride requests." : "Contact your community administrator to get a vehicle assigned."}</p>
+              <strong>{online ? "You're ready for your next ride" : hasVehicle ? dutyArea ? "Your next shift starts when you go online" : "Choose a duty area to start your shift" : "Register your own vehicle"}</strong>
+              <p>{online ? "We'll show the pickup, destination and fare as soon as an eligible request is matched." : hasVehicle ? dutyArea ? "Requests from your duty area are prioritized, with other areas as fallback." : "Select the service area where you want to work." : "Add your vehicle details here. No administrator assignment is needed."}</p>
+              {!hasVehicle && <button className="driver-self-vehicle-button" type="button" disabled={availabilityBusy} onClick={onRegisterVehicle}><Plus size={15} />Register vehicle</button>}
             </div>
             {online && <span className="driver-searching-indicator"><i />Waiting for requests</span>}
           </div>
@@ -1535,22 +1645,117 @@ function DriverOverview({ model, locations, activeLocation, assignedVehicle, onl
   </>;
 }
 
-function AdminOverview({ model, locationCount, onFleet, onAlerts }: { model: DemoState; locationCount: number; onFleet: () => void; onAlerts: () => void }) {
-  const active = model.vehicles.filter((vehicle) => vehicle.status === "Online").length;
+function AdminOverview({ role, model, locationCount, onFleet, onAlerts, onRides }: {
+  role: "Community admin" | "Super admin";
+  model: DemoState;
+  locationCount: number;
+  onFleet: () => void;
+  onAlerts: () => void;
+  onRides: () => void;
+}) {
+  const { t } = useAuthLocale();
+  const isSuperAdmin = role === "Super admin";
+  const onlineVehicles = model.vehicles.filter((vehicle) => vehicle.status === "Online").length;
   const openAlerts = model.alerts.filter((alert) => alert.status === "Open");
+  const waitingRides = model.rides.filter((ride) => ride.status === "Requested");
+  const activeRides = model.rides.filter((ride) => ride.status === "Accepted" || ride.status === "In progress");
   const today = new Date().toDateString();
   const ridesToday = model.rides.filter((ride) => ride.createdAt && new Date(ride.createdAt).toDateString() === today).length;
-  return <>
-    <div className="metric-grid"><MetricCard label="Online vehicles" value={`${active} / ${model.vehicles.length}`} detail={`Across ${locationCount} configured locations`} icon={Zap} /><MetricCard label="Rides today" value={String(ridesToday)} detail={`${activeRidesLabel(model)} active rides`} icon={CarFront} /><MetricCard label="Approved routes" value={String(model.routes.length)} detail="Fixed fares from database" icon={Navigation} tone="violet" /><MetricCard label="Open SOS alerts" value={String(openAlerts.length).padStart(2, "0")} detail={openAlerts.length ? "Requires your attention" : "All clear right now"} icon={Siren} tone={openAlerts.length ? "red" : "mint"} /></div>
-    <div className="admin-overview-grid">
-      <section className="panel fleet-panel"><div className="panel-heading compact"><div><span className="section-kicker">FLEET OVERVIEW</span><h2>Your community vehicles</h2></div><button className="text-button" onClick={onFleet}>View fleet <ArrowRight size={14} /></button></div><div className="fleet-mini-list">{model.vehicles.length ? model.vehicles.slice(0, 4).map((vehicle) => <div className="fleet-mini-row" key={vehicle.id}><div className={`vehicle-icon vehicle-${vehicle.status.toLowerCase()}`}><CarFront size={17} /></div><div className="vehicle-person"><strong>{vehicle.driver}</strong><span>{vehicle.registration} · {vehicle.zone}</span></div><div className="battery-mini"><BatteryCharging size={14} /><span>{vehicle.battery == null ? "—" : `${vehicle.battery}%`}</span><i><b style={{ width: `${vehicle.battery ?? 0}%` }} /></i></div><StatusPill status={vehicle.status} /></div>) : <div className="empty-state"><strong>No vehicles registered</strong><span>Registered vehicles will appear here.</span></div>}</div></section>
-      <section className="panel admin-side-panel"><div className="panel-heading compact"><div><span className="section-kicker">NEEDS ATTENTION</span><h2>Safety queue</h2></div><span className="activity-icon"><Siren size={16} /></span></div><button className="alert-preview" onClick={onAlerts}><span className="alert-preview-icon"><Siren size={17} /></span><span className="alert-preview-copy"><strong>{openAlerts.length ? `${openAlerts.length} SOS alert${openAlerts.length === 1 ? "" : "s"} need a response` : "No open emergency alerts"}</strong><small>{openAlerts.length ? "Open the safety queue to review." : "Your community is all clear."}</small></span><ArrowRight size={16} /></button><div className="activity-divider" />{openAlerts.slice(0, 3).map((alert) => <div className="activity-row" key={alert.id}><span className="activity-dot green" /><span><strong>{alert.zone}</strong><small>{alert.rider} · {alert.time}</small></span><span className="activity-time">OPEN</span></div>)}{openAlerts.length === 0 && <p className="empty-activity">No open SOS alerts.</p>}</section>
-    </div>
-  </>;
-}
 
-function activeRidesLabel(model: DemoState) {
-  return String(model.rides.filter((ride) => ["Requested", "Accepted", "In progress"].includes(ride.status)).length);
+  return <>
+    {isSuperAdmin && <SuperAdminOverview />}
+    <section className={`admin-command-banner ${isSuperAdmin ? "admin-command-banner-super" : ""}`}>
+      <div className="admin-command-copy">
+        <span className="admin-command-icon"><Activity size={19} /></span>
+        <span>
+          <small>{t(isSuperAdmin ? "SERVICE AREA" : "COMMUNITY CONTROL ROOM")}</small>
+          <strong>{t(isSuperAdmin ? "Area activity" : "Community overview")}</strong>
+          <span>{t(isSuperAdmin ? "Rides, vehicles and alerts in the selected area." : "See how rides, vehicles and safety are doing in your community.")}</span>
+        </span>
+      </div>
+      <span className="admin-live-pill"><i /> {t("Refreshes automatically")}</span>
+    </section>
+
+    <div className="metric-grid">
+      <MetricCard label={t("Online vehicles")} value={`${onlineVehicles} / ${model.vehicles.length}`} detail={t("Across {count} service locations").replace("{count}", String(locationCount))} icon={Zap} />
+      <MetricCard label={t("Waiting requests")} value={String(waitingRides.length)} detail={t("Bookings waiting for a driver")} icon={CarFront} tone={waitingRides.length ? "amber" : "mint"} />
+      <MetricCard label={t("Rides today")} value={String(ridesToday)} detail={t("{count} rides underway").replace("{count}", String(activeRides.length))} icon={Navigation} tone="violet" />
+      <MetricCard label={t("Open SOS alerts")} value={String(openAlerts.length).padStart(2, "0")} detail={t(openAlerts.length ? "Needs your attention" : "No active alerts")} icon={Siren} tone={openAlerts.length ? "red" : "mint"} />
+    </div>
+
+    <div className="admin-overview-grid">
+      <section className="panel fleet-panel">
+        <div className="panel-heading compact">
+          <div><span className="section-kicker">{t("FLEET OVERVIEW")}</span><h2>{t("Vehicles in your community")}</h2></div>
+          <button className="text-button" onClick={onFleet}>{t("View fleet")} <ArrowRight size={14} /></button>
+        </div>
+        <div className="fleet-mini-list">
+          {model.vehicles.length
+            ? model.vehicles.slice(0, 4).map((vehicle) => (
+              <div className="fleet-mini-row" key={vehicle.id}>
+                <div className={`vehicle-icon vehicle-${vehicle.status.toLowerCase()}`}><CarFront size={17} /></div>
+                <div className="vehicle-person"><strong>{vehicle.driver}</strong><span>{vehicle.registration} · {vehicle.zone}</span></div>
+                <div className="battery-mini"><BatteryCharging size={14} /><span>{vehicle.battery == null ? "—" : `${vehicle.battery}%`}</span><i><b style={{ width: `${vehicle.battery ?? 0}%` }} /></i></div>
+                <StatusPill status={vehicle.status} />
+              </div>
+            ))
+            : <div className="empty-state"><strong>{t("No vehicles registered")}</strong><span>{t("Vehicles added to this community will show up here.")}</span></div>}
+        </div>
+      </section>
+
+      <section className="panel admin-side-panel">
+        <div className="panel-heading compact">
+          <div><span className="section-kicker">{t("NEEDS ATTENTION")}</span><h2>{t("Safety alerts")}</h2></div>
+          <span className="activity-icon"><Siren size={16} /></span>
+        </div>
+        <button className="alert-preview" onClick={onAlerts}>
+          <span className="alert-preview-icon"><Siren size={17} /></span>
+          <span className="alert-preview-copy">
+            <strong>{openAlerts.length ? t("{count} SOS alerts need a response").replace("{count}", String(openAlerts.length)) : t("No open emergency alerts")}</strong>
+            <small>{openAlerts.length ? t("Review the alerts and follow up.") : t("Nothing needs your attention right now.")}</small>
+          </span>
+          <ArrowRight size={16} />
+        </button>
+        <div className="activity-divider" />
+        {openAlerts.slice(0, 3).map((alert) => (
+          <div className="activity-row" key={alert.id}>
+            <span className="activity-dot green" />
+            <span><strong>{alert.zone}</strong><small>{alert.rider} · {alert.time}</small></span>
+            <span className="activity-time">OPEN</span>
+          </div>
+        ))}
+        {openAlerts.length === 0 && <p className="empty-activity">{t("No open SOS alerts.")}</p>}
+      </section>
+    </div>
+
+    <section className="panel admin-dispatch-panel">
+      <div className="panel-heading compact admin-dispatch-heading">
+        <div>
+          <span className="section-kicker">{t("RIDE ACTIVITY")}</span>
+          <h2>{t("Recent rides")}</h2>
+          <p>{t("See new bookings and the latest ride updates from your community.")}</p>
+        </div>
+        <button className="text-button" onClick={onRides}>{t("View all rides")} <ArrowRight size={14} /></button>
+      </div>
+      <div className="admin-ride-list">
+        {model.rides.length
+          ? model.rides.slice(0, 5).map((ride) => (
+            <div className="admin-ride-row" key={ride.id}>
+              <span className="admin-ride-avatar">{initials(ride.passenger)}</span>
+              <span className="admin-ride-copy">
+                <strong>{ride.passenger} <small>{ride.displayId ?? `EV-${ride.id.slice(0, 8).toUpperCase()}`}</small></strong>
+                <span>{ride.from} <ArrowRight size={12} /> {ride.to}</span>
+              </span>
+              <span className="admin-ride-state">
+                <StatusPill status={ride.status} />
+                <small>{ride.driverName ? `${t("Driver")} · ${ride.driverName}` : ride.status === "Requested" ? t("Waiting for a driver") : t("No driver assigned")}</small>
+              </span>
+            </div>
+          ))
+          : <div className="empty-state admin-ride-empty"><div><CarFront size={20} /></div><strong>{t("No rides yet")}</strong><span>{t("New bookings will appear here when someone requests a ride.")}</span></div>}
+      </div>
+    </section>
+  </>;
 }
 
 function ZonesView({ model, locations, activeLocation }: { model: DemoState; locations: ServiceLocation[]; activeLocation?: ServiceLocation }) {
@@ -1598,27 +1803,112 @@ function ZonesView({ model, locations, activeLocation }: { model: DemoState; loc
 }
 
 function PageHeader({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: React.ReactNode }) {
-  return <div className="page-title-row"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action}</div>;
+  const { t } = useAuthLocale();
+  return <div className="page-title-row"><div><div className="eyebrow">{t(eyebrow)}</div><h1>{t(title)}</h1><p>{t(description)}</p></div>{action}</div>;
 }
 
-function RidesView({ role, model, onAccept, onStart, onViaStop, onComplete, onSos }: { role: Role; model: DemoState; onAccept: (id: string) => void; onStart: (id: string) => void; onViaStop: (id: string) => void; onComplete: (id: string) => void; onSos: () => void }) {
+function RidesView({ role, model, onAccept, onStart, onViaStop, onComplete, onBook, onSafety }: { role: Role; model: DemoState; onAccept: (id: string) => void; onStart: (id: string) => void; onViaStop: (id: string) => void; onComplete: (id: string) => void; onBook: () => void; onSafety: () => void }) {
+  const { t } = useAuthLocale();
   const rides = role === "Passenger" ? model.rides.filter((ride) => ride.passenger === "You") : model.rides;
+  if (role === "Passenger") {
+    return <PassengerRidesView rides={rides} onBook={onBook} onSafety={onSafety} />;
+  }
+
   const activeRides = rides.filter((ride) => ride.status === "Accepted" || ride.status === "In progress").length;
   const completedRides = rides.filter((ride) => ride.status === "Completed").length;
 
   return <>
-    <PageHeader eyebrow="RIDE HISTORY" title={role === "Passenger" ? "Your rides" : role === "Driver" ? "Ride dispatch" : "All community rides"} description={role === "Passenger" ? "Track your current trip and review previous EV rides." : "Review active requests, completed trips and community receipts."} action={<button className="button-outline" onClick={onSos}><Siren size={15} /> SOS support</button>} />
-    <div className="ride-summary-strip"><div><span>Rides loaded</span><strong>{rides.length}</strong><small>Visible to your account</small></div><div><span>Active</span><strong>{activeRides}</strong><small>Accepted or in progress</small></div><div><span>Completed</span><strong>{completedRides}</strong><small>Recorded by the backend</small></div><div><span>Approved routes</span><strong>{model.routes.length}</strong><small>Available in this workspace</small></div></div>
-    <section className="panel table-panel"><div className="table-toolbar"><div><h2>Recent ride activity</h2><span>Manage and follow your community trips</span></div><div className="table-tools"><button className="button-outline"><Filter size={14} /> Filter</button><button className="button-outline" onClick={() => window.print()}><Download size={14} /> Export</button></div></div>
-      <div className="table-scroll"><table><thead><tr><th>RIDE ID</th><th>PASSENGER</th><th>ROUTE</th><th>FARE</th><th>STATUS</th><th>TIME</th><th>ACTION</th></tr></thead><tbody>
-        {rides.length === 0 ? <tr><td className="empty-rides-cell" colSpan={7}>No rides yet. Head to Home to book your first community EV.</td></tr> : rides.map((ride) => <tr key={ride.id}><td className="ride-id">{ride.displayId ?? ride.id}</td><td><div className="table-person"><span>{ride.passenger.split(" ").map((word) => word[0]).join("").slice(0, 2)}</span>{ride.passenger}</div></td><td><span className="table-route">{ride.from} <ArrowRight size={13} /> {ride.to}</span></td><td className="table-fare">{money(ride.fare)}</td><td><StatusPill status={ride.status} /></td><td className="muted-cell">{ride.time}</td><td>{ride.status === "Requested" && role === "Driver" ? <button className="table-action" onClick={() => onAccept(ride.id)}>Accept</button> : ride.status === "Accepted" && role === "Driver" ? <button className="table-action" onClick={() => onStart(ride.id)}>Start ride</button> : ride.status === "In progress" && role === "Driver" && !ride.viaStopChecked ? <button className="table-action" onClick={() => onViaStop(ride.id)}>Check in</button> : ride.status === "In progress" && role === "Driver" ? <button className="table-action" onClick={() => onComplete(ride.id)}>Finish ride</button> : ride.status === "Completed" ? <button className="receipt-action" onClick={() => window.alert(`EVkap receipt ${ride.displayId ?? ride.id}\\nFare: ${money(ride.fare)}\\nRoute: ${ride.from} to ${ride.to}`)}>Receipt</button> : <span className="muted-cell">Tracking</span>}</td></tr>)}
+    <PageHeader eyebrow="RIDE HISTORY" title={role === "Driver" ? "Ride dispatch" : "All community rides"} description="Review active requests, completed trips and community receipts." action={<button className="button-outline" onClick={onSafety}><Shield size={15} /> {t("Safety centre")}</button>} />
+    <div className="ride-summary-strip"><div><span>{t("Rides loaded")}</span><strong>{rides.length}</strong><small>{t("Visible to your account")}</small></div><div><span>{t("Active")}</span><strong>{activeRides}</strong><small>{t("Accepted or in progress")}</small></div><div><span>{t("Completed")}</span><strong>{completedRides}</strong><small>{t("Recorded by the backend")}</small></div><div><span>{t("Approved routes")}</span><strong>{model.routes.length}</strong><small>{t("Available in this workspace")}</small></div></div>
+    <section className="panel table-panel"><div className="table-toolbar"><div><h2>{t("Recent ride activity")}</h2><span>{t("Manage and follow your community trips")}</span></div><div className="table-tools"><button className="button-outline"><Filter size={14} /> {t("Filter")}</button><button className="button-outline" onClick={() => window.print()}><Download size={14} /> {t("Export")}</button></div></div>
+      <div className="table-scroll"><table><thead><tr><th>{t("RIDE ID")}</th><th>{t("PASSENGER")}</th><th>{t("ROUTE")}</th><th>{t("FARE")}</th><th>{t("STATUS")}</th><th>{t("TIME")}</th><th>{t("ACTION")}</th></tr></thead><tbody>
+        {rides.length === 0 ? <tr><td className="empty-rides-cell" colSpan={7}>{t("No rides yet. Head to Home to book your first community EV.")}</td></tr> : rides.map((ride) => <tr key={ride.id}><td className="ride-id">{ride.displayId ?? ride.id}</td><td><div className="table-person"><span>{ride.passenger.split(" ").map((word) => word[0]).join("").slice(0, 2)}</span>{ride.passenger}</div></td><td><span className="table-route">{ride.from} <ArrowRight size={13} /> {ride.to}</span></td><td className="table-fare">{money(ride.fare)}</td><td><StatusPill status={ride.status} /></td><td className="muted-cell">{ride.time}</td><td>{ride.status === "Requested" && role === "Driver" ? <button className="table-action" onClick={() => onAccept(ride.id)}>{t("Accept")}</button> : ride.status === "Accepted" && role === "Driver" ? <button className="table-action" onClick={() => onStart(ride.id)}>{t("Start ride")}</button> : ride.status === "In progress" && role === "Driver" && !ride.viaStopChecked ? <button className="table-action" onClick={() => onViaStop(ride.id)}>{t("Check in")}</button> : ride.status === "In progress" && role === "Driver" ? <button className="table-action" onClick={() => onComplete(ride.id)}>{t("Finish ride")}</button> : ride.status === "Completed" ? <button className="receipt-action" onClick={() => window.alert(`EVkap receipt ${ride.displayId ?? ride.id}\\nFare: ${money(ride.fare)}\\nRoute: ${ride.from} to ${ride.to}`)}>{t("Receipt")}</button> : <span className="muted-cell">{t("Tracking")}</span>}</td></tr>)}
       </tbody></table></div>
     </section>
   </>;
 }
 
+type PassengerRideFilter = "All" | "Active" | "Completed" | "Cancelled";
+
+function PassengerRidesView({ rides, onBook, onSafety }: { rides: Ride[]; onBook: () => void; onSafety: () => void }) {
+  const [filter, setFilter] = useState<PassengerRideFilter>("All");
+  const activeRides = rides.filter(isActiveRide).length;
+  const completedRides = rides.filter((ride) => ride.status === "Completed");
+  const completedFare = completedRides.reduce((total, ride) => total + ride.fare, 0);
+  const filters: { label: string; value: PassengerRideFilter; count: number }[] = [
+    { label: "All rides", value: "All", count: rides.length },
+    { label: "Active", value: "Active", count: activeRides },
+    { label: "Completed", value: "Completed", count: completedRides.length },
+    { label: "Cancelled", value: "Cancelled", count: rides.filter((ride) => ride.status === "Cancelled").length },
+  ];
+  const visibleRides = rides.filter((ride) => {
+    if (filter === "Active") return isActiveRide(ride);
+    if (filter === "Completed" || filter === "Cancelled") return ride.status === filter;
+    return true;
+  });
+
+  return <>
+    <PageHeader
+      eyebrow="YOUR EVKAP JOURNEY"
+      title="Your rides"
+      description="Follow active requests and find every past trip in one place."
+      action={<div className="passenger-ride-actions"><button className="button-outline" onClick={onSafety}><Shield size={15} /> Safety centre</button><button className="button-primary" onClick={onBook}><CarFront size={15} /> Book a ride</button></div>}
+    />
+    <section aria-label="Ride summary" className="passenger-ride-stats">
+      <div><span className="passenger-ride-stat-icon"><CarFront size={17} /></span><span><small>ALL TRIPS</small><strong>{rides.length}</strong></span></div>
+      <div><span className="passenger-ride-stat-icon active"><Clock3 size={17} /></span><span><small>ACTIVE NOW</small><strong>{activeRides}</strong></span></div>
+      <div><span className="passenger-ride-stat-icon complete"><CircleCheck size={17} /></span><span><small>COMPLETED</small><strong>{completedRides.length}</strong></span></div>
+      <div><span className="passenger-ride-stat-icon fare"><Wallet size={17} /></span><span><small>COMPLETED FARES</small><strong>{money(completedFare)}</strong></span></div>
+    </section>
+    <section className="panel passenger-rides-panel">
+      <div className="passenger-rides-toolbar">
+        <div>
+          <span className="section-kicker">TRIP HISTORY</span>
+          <h2>Your ride activity</h2>
+          <p>Ride status refreshes automatically while you are here.</p>
+        </div>
+        <div aria-label="Filter rides" className="passenger-ride-filters" role="group">
+          {filters.map((item) => (
+            <button aria-pressed={filter === item.value} key={item.value} onClick={() => setFilter(item.value)} type="button">
+              {item.label}<span>{item.count}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {rides.length === 0 ? (
+        <div className="passenger-rides-empty">
+          <div className="passenger-empty-route" aria-hidden="true"><span><MapPin size={18} /></span><i /><span><CarFront size={18} /></span></div>
+          <div><span className="section-kicker">READY WHEN YOU ARE</span><h3>Your next ride starts here</h3><p>Your ride requests, live updates and completed trips will appear on this page.</p><button className="button-primary" onClick={onBook}><CarFront size={15} /> Find an EV ride <ArrowRight size={15} /></button></div>
+        </div>
+      ) : visibleRides.length === 0 ? (
+        <div className="passenger-rides-filter-empty"><strong>No {filter.toLowerCase()} rides yet</strong><span>Choose another filter to see more of your ride activity.</span><button className="text-button" onClick={() => setFilter("All")}>Show all rides <ArrowRight size={14} /></button></div>
+      ) : (
+        <div className="passenger-ride-list">
+          {visibleRides.map((ride) => (
+            <article className={`passenger-ride-card ${isActiveRide(ride) ? "passenger-ride-card-active" : ""}`} key={ride.id}>
+              <header className="passenger-ride-card-header">
+                <span className="passenger-ride-card-icon"><CarFront size={17} /></span>
+                <span className="passenger-ride-reference"><small>RIDE REFERENCE</small><strong>{ride.displayId ?? `EV-${ride.id.slice(0, 8).toUpperCase()}`}</strong></span>
+                <StatusPill status={ride.status} />
+              </header>
+              <div className="passenger-ride-route">
+                <div className="passenger-route-stop"><i /><span><small>PICKUP</small><strong>{ride.from}</strong>{ride.fromArea !== ride.from && <em>{ride.fromArea}</em>}</span></div>
+                <div className="passenger-route-stop"><i /><span><small>DROP-OFF</small><strong>{ride.to}</strong>{ride.toArea !== ride.to && <em>{ride.toArea}</em>}</span></div>
+              </div>
+              <div className="passenger-ride-meta"><span><CalendarDays size={14} />{ride.time}</span><strong><Wallet size={14} />{money(ride.fare)}</strong></div>
+              {ride.driverName && <div className="passenger-ride-driver"><span className="passenger-driver-avatar"><UserRound size={15} /></span><span><small>YOUR DRIVER</small><strong>{ride.driverName}</strong></span>{ride.vehicleId && <em>{ride.vehicleId}</em>}</div>}
+              {ride.status === "Requested" && <div className="passenger-ride-update"><Clock3 size={14} /><span>Finding an eligible driver. Your ride status will update here.</span></div>}
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  </>;
+}
+
 function FleetView({ model, onAdd }: { model: DemoState; onAdd: () => void }) {
-  return <><PageHeader eyebrow="FLEET OPERATIONS" title="Vehicle management" description="Track community vehicles, driver assignments and operational readiness." action={<button className="button-primary" onClick={onAdd}><Plus size={16} /> Add vehicle</button>} /><div className="metric-grid fleet-metrics"><MetricCard label="Total registered" value={String(model.vehicles.length).padStart(2, "0")} detail="All community vehicles" icon={CarFront} /><MetricCard label="Online now" value={String(model.vehicles.filter((v) => v.status === "Online").length).padStart(2, "0")} detail="Fresh phone GPS presence" icon={Zap} tone="mint" /><MetricCard label="Charging" value={String(model.vehicles.filter((v) => v.status === "Charging").length).padStart(2, "0")} detail="Status recorded in database" icon={BatteryCharging} tone="amber" /><MetricCard label="Needs service" value={String(model.vehicles.filter((v) => v.status === "Damaged").length).padStart(2, "0")} detail="Status recorded in database" icon={Settings} tone="red" /></div><section className="panel table-panel"><div className="table-toolbar"><div><h2>Registered vehicles</h2><span>Vehicle records for this workspace.</span></div></div><div className="table-scroll"><table><thead><tr><th>VEHICLE</th><th>DRIVER</th><th>ZONE</th><th>REGISTRATION</th><th>BATTERY</th><th>STATUS</th></tr></thead><tbody>{model.vehicles.map((vehicle) => <tr key={vehicle.id}><td><div className="vehicle-cell"><span className={`vehicle-icon vehicle-${vehicle.status.toLowerCase()}`}><CarFront size={17} /></span><span><strong>{vehicle.registration}</strong><small>{vehicle.id}</small></span></div></td><td>{vehicle.driver}</td><td>{vehicle.zone}</td><td className="muted-cell">{vehicle.registration}</td><td>{vehicle.battery == null ? "Not recorded" : <div className="table-battery"><BatteryCharging size={14} />{vehicle.battery}%<i><b style={{ width: `${vehicle.battery}%` }} /></i></div>}</td><td><StatusPill status={vehicle.status} /></td></tr>)}</tbody></table></div>{model.vehicles.length === 0 && <div className="empty-state"><strong>No vehicles registered</strong><span>Registered vehicles will appear here.</span></div>}</section></>;
+  const { t } = useAuthLocale();
+  return <><PageHeader eyebrow="FLEET OPERATIONS" title="Vehicle management" description="Track community vehicles, driver assignments and operational readiness." action={<button className="button-primary" onClick={onAdd}><Plus size={16} /> {t("Add vehicle")}</button>} /><div className="metric-grid fleet-metrics"><MetricCard label="Total registered" value={String(model.vehicles.length).padStart(2, "0")} detail="All community vehicles" icon={CarFront} /><MetricCard label="Online now" value={String(model.vehicles.filter((v) => v.status === "Online").length).padStart(2, "0")} detail="Fresh phone GPS presence" icon={Zap} tone="mint" /><MetricCard label="Charging" value={String(model.vehicles.filter((v) => v.status === "Charging").length).padStart(2, "0")} detail="Status recorded in database" icon={BatteryCharging} tone="amber" /><MetricCard label="Needs service" value={String(model.vehicles.filter((v) => v.status === "Damaged").length).padStart(2, "0")} detail="Status recorded in database" icon={Settings} tone="red" /></div><section className="panel table-panel"><div className="table-toolbar"><div><h2>{t("Registered vehicles")}</h2><span>{t("Vehicle records for this workspace.")}</span></div></div><div className="table-scroll"><table><thead><tr><th>{t("VEHICLE")}</th><th>{t("DRIVER")}</th><th>{t("ZONE")}</th><th>{t("REGISTRATION")}</th><th>{t("BATTERY")}</th><th>{t("STATUS")}</th></tr></thead><tbody>{model.vehicles.map((vehicle) => <tr key={vehicle.id}><td><div className="vehicle-cell"><span className={`vehicle-icon vehicle-${vehicle.status.toLowerCase()}`}><CarFront size={17} /></span><span><strong>{vehicle.registration}</strong><small>{vehicle.id}</small></span></div></td><td>{vehicle.driver}</td><td>{vehicle.zone}</td><td className="muted-cell">{vehicle.registration}</td><td>{vehicle.battery == null ? t("Not recorded") : <div className="table-battery"><BatteryCharging size={14} />{vehicle.battery}%<i><b style={{ width: `${vehicle.battery}%` }} /></i></div>}</td><td><StatusPill status={vehicle.status} /></td></tr>)}</tbody></table></div>{model.vehicles.length === 0 && <div className="empty-state"><strong>{t("No vehicles registered")}</strong><span>{t("Vehicles added to this community will show up here.")}</span></div>}</section></>;
 }
 
 function VehicleDialog({
@@ -1702,23 +1992,79 @@ function VehicleDialog({
   );
 }
 
+function DriverVehicleDialog({ onClose, onSave }: {
+  onClose: () => void;
+  onSave: (input: DriverVehicleRegistration) => Promise<void>;
+}) {
+  const [registrationNo, setRegistrationNo] = useState("");
+  const [chassisNo, setChassisNo] = useState("");
+  const [motorNo, setMotorNo] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submitVehicle(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setIsSubmitting(true);
+    let saved = false;
+    try {
+      await onSave({ registrationNo, chassisNo, motorNo });
+      saved = true;
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "Your vehicle could not be registered.");
+    } finally {
+      setIsSubmitting(false);
+    }
+    if (saved) onClose();
+  }
+
+  return (
+    <div
+      className="profile-modal-backdrop"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !isSubmitting) onClose();
+      }}
+    >
+      <section className="profile-dialog vehicle-registration-dialog driver-owned-vehicle-dialog" role="dialog" aria-modal="true" aria-labelledby="driver-vehicle-dialog-title">
+        <header className="profile-dialog-header">
+          <div><span className="section-kicker">DRIVER SETUP</span><h2 id="driver-vehicle-dialog-title">Register your vehicle</h2></div>
+          <button className="icon-button" type="button" aria-label="Close vehicle registration" disabled={isSubmitting} onClick={onClose}><X size={18} /></button>
+        </header>
+        <p className="vehicle-registration-intro">Enter the real details from your vehicle documents. Your vehicle will be linked to your driver account automatically.</p>
+        <form className="vehicle-registration-form" onSubmit={submitVehicle}>
+          <label className="profile-field"><span>Registration number</span><input autoComplete="off" maxLength={40} onChange={(event) => setRegistrationNo(event.target.value)} required value={registrationNo} /></label>
+          <label className="profile-field"><span>Chassis number</span><input autoComplete="off" maxLength={80} onChange={(event) => setChassisNo(event.target.value)} required value={chassisNo} /></label>
+          <label className="profile-field"><span>Motor number</span><input autoComplete="off" maxLength={80} onChange={(event) => setMotorNo(event.target.value)} required value={motorNo} /></label>
+          {error && <p className="vehicle-registration-error" role="alert">{error}</p>}
+          <div className="vehicle-registration-actions">
+            <button className="profile-secondary-button" type="button" disabled={isSubmitting} onClick={onClose}>Cancel</button>
+            <button className="profile-save-button" type="submit" disabled={isSubmitting}>{isSubmitting ? "Registering…" : "Register vehicle"}</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
+
 function RoutesView({ model, setFare, role }: { model: DemoState; setFare: (routeId: string, value: number) => void; role: Role }) {
+  const { t } = useAuthLocale();
   const canEdit = role === "Community admin" || role === "Super admin";
   return <>
-    <PageHeader eyebrow="COMMUNITY GOVERNANCE" title="Routes & fixed fares" description="Approved routes and fares loaded from the community database." action={!canEdit && <span className="locked-label"><Shield size={14} /> GOVERNED BY COMMUNITY ADMIN</span>} />
-    <div className="fare-banner"><div className="fare-banner-icon"><Wallet size={20} /></div><div><span>LOWEST APPROVED FARE</span><strong>{money(model.fare)} <small>BDT per ride</small></strong><p>Every fare update is written to the community audit log.</p></div><span className="fare-lock"><Shield size={15} /> Server-managed fares</span></div>
+    <PageHeader eyebrow="COMMUNITY GOVERNANCE" title="Routes & fixed fares" description="Approved routes and fares loaded from the community database." action={!canEdit && <span className="locked-label"><Shield size={14} /> {t("GOVERNED BY COMMUNITY ADMIN")}</span>} />
+    <div className="fare-banner"><div className="fare-banner-icon"><Wallet size={20} /></div><div><span>{t("LOWEST APPROVED FARE")}</span><strong>{money(model.fare)} <small>{t("BDT per ride")}</small></strong><p>{t("Every fare update is written to the community audit log.")}</p></div><span className="fare-lock"><Shield size={15} /> {t("Server-managed fares")}</span></div>
     <section className="panel table-panel">
-      <div className="table-toolbar"><div><h2>Approved community routes</h2><span>Routes and fixed fares are loaded from Supabase.</span></div></div>
-      <div className="table-scroll"><table><thead><tr><th>ROUTE</th><th>VIA STOPS</th><th>FIXED FARE</th><th>ZONE CHECK</th><th>ADMIN ACTION</th></tr></thead><tbody>
+      <div className="table-toolbar"><div><h2>{t("Approved community routes")}</h2><span>{t("Routes and fixed fares are loaded from Supabase.")}</span></div></div>
+      <div className="table-scroll"><table><thead><tr><th>{t("ROUTE")}</th><th>{t("VIA STOPS")}</th><th>{t("FIXED FARE")}</th><th>{t("ZONE CHECK")}</th><th>{t("ADMIN ACTION")}</th></tr></thead><tbody>
         {model.routes.length === 0
-          ? <tr><td className="empty-rides-cell" colSpan={5}>No approved routes are configured for this community.</td></tr>
+          ? <tr><td className="empty-rides-cell" colSpan={5}>{t("No approved routes are configured for this community.")}</td></tr>
           : model.routes.map((route, index) => (
             <tr key={route.id}>
               <td><span className="table-route"><span className="route-icon">{index + 1}</span>{route.from} <ArrowRight size={13} /> {route.to}</span></td>
-              <td className="muted-cell">{route.viaStops.length ? route.viaStops.join(", ") : "Direct route"}</td>
+              <td className="muted-cell">{route.viaStops.length ? route.viaStops.join(", ") : t("Direct route")}</td>
               <td className="table-fare">{money(route.fare)}</td>
-              <td><span className="verified-cell"><Check size={13} /> Approved</span></td>
-              <td>{canEdit ? <button className="table-action" onClick={() => setFare(route.id, route.fare + 5)}>Raise +৳5</button> : <span className="muted-cell">Admin only</span>}</td>
+              <td><span className="verified-cell"><Check size={13} /> {t("Approved")}</span></td>
+              <td>{canEdit ? <button className="table-action" onClick={() => setFare(route.id, route.fare + 5)}>{t("Raise +৳5")}</button> : <span className="muted-cell">{t("Admin only")}</span>}</td>
             </tr>
           ))}
       </tbody></table></div>
@@ -1726,7 +2072,74 @@ function RoutesView({ model, setFare, role }: { model: DemoState; setFare: (rout
   </>;
 }
 
-function SafetyView({ model, role, onSos, onResolve }: { model: DemoState; role: Role; onSos: () => void; onResolve: (id: string) => void }) {
+function SafetyView({ accountId, model, role, serviceArea, onSos, onResolve }: { accountId: string; model: DemoState; role: Role; serviceArea: string; onSos: () => void; onResolve: (id: string) => void }) {
+  const { t } = useAuthLocale();
   const admin = role === "Community admin" || role === "Super admin";
-  return <><PageHeader eyebrow="COMMUNITY RESPONSE CENTRE" title={admin ? "Safety & SOS" : "Ride safety"} description={admin ? "Review SOS records and update their response status." : "Send an SOS record to your community administrators."} action={!admin && <button className="sos-button large-sos" onClick={onSos}><Siren size={17} /> Send an SOS</button>} /><div className="safety-banner"><div className="safety-banner-symbol"><Shield size={23} /></div><div><strong>{admin ? "Community SOS records" : "Community safety support"}</strong><span>An SOS stores your account and selected area for administrator review. It does not contact emergency services or share live GPS. If in immediate danger, contact local emergency services.</span></div></div><section className="panel table-panel sos-table-panel"><div className="table-toolbar"><div><h2>Emergency alerts</h2><span>{model.alerts.filter((alert) => alert.status === "Open").length} open · Status changes are recorded</span></div></div>{model.alerts.length === 0 ? <div className="empty-state"><div><Shield size={21} /></div><strong>No emergency alerts</strong><span>There are no stored alerts visible to this account.</span></div> : <div className="table-scroll"><table><thead><tr><th>ALERT ID</th><th>REPORTED BY</th><th>LOCATION</th><th>TIME</th><th>STATUS</th><th>RESPONSE</th></tr></thead><tbody>{model.alerts.map((alert) => <tr key={alert.id}><td className="ride-id">{alert.id}</td><td><div className="table-person"><span>{alert.rider === "You" ? "ST" : alert.rider.split(" ").map((part) => part[0]).join("").slice(0, 2)}</span>{alert.rider}</div></td><td><span className="alert-location"><MapPin size={13} />{alert.zone}</span></td><td className="muted-cell">{alert.time}</td><td><StatusPill status={alert.status} /></td><td>{admin && alert.status === "Open" ? <button className="table-action resolve-action" onClick={() => onResolve(alert.id)}><Check size={13} /> Resolve</button> : alert.status === "Resolved" ? <span className="muted-cell">Resolved</span> : <span className="muted-cell">Submitted</span>}</td></tr>)}</tbody></table></div>}</section><div className="safety-info-grid"><div><span className="safety-info-icon"><Clock3 size={17} /></span><strong>Stored alert</strong><span>Records are loaded from the workspace database.</span></div><div><span className="safety-info-icon"><MapPin size={17} /></span><strong>Area context</strong><span>Alerts include the selected service area.</span></div><div><span className="safety-info-icon"><Shield size={17} /></span><strong>Role-based access</strong><span>Access follows the signed-in account role.</span></div></div></>;
+  if (!admin) {
+    return <PassengerSafetyView accountId={accountId} model={model} role={role} serviceArea={serviceArea} onSos={onSos} />;
+  }
+
+  return <>
+    <PageHeader eyebrow="COMMUNITY RESPONSE CENTRE" title="Safety & SOS" description="Review SOS records and update their response status." />
+    <div className="safety-banner"><div className="safety-banner-symbol"><Shield size={23} /></div><div><strong>{t("Community SOS records")}</strong><span>{t("An SOS stores the account and selected area for administrator review. It does not contact emergency services or share live GPS. If in immediate danger, contact local emergency services.")}</span></div></div>
+    <section className="panel table-panel sos-table-panel">
+      <div className="table-toolbar"><div><h2>{t("Emergency alerts")}</h2><span>{model.alerts.filter((alert) => alert.status === "Open").length} {t("open · Status changes are recorded")}</span></div></div>
+      {model.alerts.length === 0
+        ? <div className="empty-state"><div><Shield size={21} /></div><strong>{t("No emergency alerts")}</strong><span>{t("There are no stored alerts visible to this account.")}</span></div>
+        : <div className="table-scroll"><table><thead><tr><th>{t("ALERT ID")}</th><th>{t("REPORTED BY")}</th><th>{t("LOCATION")}</th><th>{t("TIME")}</th><th>{t("STATUS")}</th><th>{t("RESPONSE")}</th></tr></thead><tbody>{model.alerts.map((alert) => <tr key={alert.id}><td className="ride-id">{alert.id}</td><td><div className="table-person"><span>{alert.rider === "You" ? "ST" : alert.rider.split(" ").map((part) => part[0]).join("").slice(0, 2)}</span>{alert.rider}</div></td><td><span className="alert-location"><MapPin size={13} />{alert.zone}</span></td><td className="muted-cell">{alert.time}</td><td><StatusPill status={alert.status} /></td><td>{alert.status === "Open" ? <button className="table-action resolve-action" onClick={() => onResolve(alert.id)}><Check size={13} /> {t("Resolve")}</button> : <span className="muted-cell">{t("Resolved")}</span>}</td></tr>)}</tbody></table></div>}
+    </section>
+    <div className="safety-info-grid">
+      <div><span className="safety-info-icon"><Clock3 size={17} /></span><strong>{t("Stored alert")}</strong><span>{t("Records are loaded from the workspace database.")}</span></div>
+      <div><span className="safety-info-icon"><MapPin size={17} /></span><strong>{t("Area context")}</strong><span>{t("Alerts include the selected service area.")}</span></div>
+      <div><span className="safety-info-icon"><Shield size={17} /></span><strong>{t("Role-based access")}</strong><span>{t("Access follows the signed-in account role.")}</span></div>
+    </div>
+  </>;
+}
+
+function PassengerSafetyView({ accountId, model, role, serviceArea, onSos }: { accountId: string; model: DemoState; role: Role; serviceArea: string; onSos: () => void }) {
+  const activeRide = role === "Passenger"
+    ? model.rides.find((ride) => ride.passenger === "You" && isActiveRide(ride))
+    : model.rides.find((ride) => ride.driverId === accountId && isActiveRide(ride));
+  const openCount = model.alerts.filter((alert) => alert.status === "Open").length;
+  const resolvedCount = model.alerts.length - openCount;
+
+  return <>
+    <PageHeader eyebrow="YOUR COMMUNITY SAFETY" title="Ride safety" description="Know what happens when you ask your community for help." />
+    <section className="passenger-safety-hero">
+      <div className="passenger-safety-copy">
+        <span className="passenger-safety-kicker"><Siren size={14} /> COMMUNITY SOS</span>
+        <h2>Need help during your ride?</h2>
+        <p>Send an SOS record with your account and selected service area for community administrators to review.</p>
+        <span className="passenger-safety-area"><MapPin size={14} /> Area on alert: <strong>{serviceArea || "Select a service area"}</strong></span>
+        {activeRide && <span className="passenger-safety-trip"><CarFront size={14} /> Current ride reference included: <strong>{activeRide.displayId ?? `EV-${activeRide.id.slice(0, 8).toUpperCase()}`}</strong></span>}
+      </div>
+      <button className="passenger-sos-primary" onClick={onSos} type="button"><Siren size={17} /> Send SOS to community admins <ArrowRight size={16} /></button>
+    </section>
+    <div className="passenger-safety-notice" role="note">
+      <span><Shield size={18} /></span>
+      <div><strong>In immediate danger?</strong><p>EVkap SOS creates a community alert only. It does not call emergency services or share live GPS. Contact local emergency services directly if you need urgent help.</p></div>
+    </div>
+    <section aria-label="Safety alert summary" className="passenger-safety-stats">
+      <div><span>YOUR ALERTS</span><strong>{model.alerts.length}</strong></div>
+      <div><span>OPEN</span><strong>{openCount}</strong></div>
+      <div><span>RESOLVED</span><strong>{resolvedCount}</strong></div>
+    </section>
+    <section className="panel passenger-safety-history">
+      <div className="passenger-safety-history-heading"><div><span className="section-kicker">ACCOUNT ACTIVITY</span><h2>Your safety records</h2><p>Updates to your submitted alerts appear here.</p></div><span className="passenger-alert-total">{model.alerts.length} {model.alerts.length === 1 ? "record" : "records"}</span></div>
+      {model.alerts.length === 0
+        ? <div className="passenger-safety-empty"><span><Shield size={20} /></span><strong>No alerts recorded</strong><p>If you submit a community SOS, its time, service area and status will show here.</p></div>
+        : <div className="passenger-safety-records">{model.alerts.map((alert) => (
+          <article className="passenger-safety-record" key={alert.id}>
+            <span className="passenger-safety-record-icon"><Siren size={16} /></span>
+            <span className="passenger-safety-record-copy"><small>ALERT {alert.id.slice(0, 8).toUpperCase()}</small><strong>{alert.zone}</strong><em>{alert.time}</em></span>
+            <StatusPill status={alert.status} />
+          </article>
+        ))}</div>}
+    </section>
+    <div className="passenger-safety-guidance">
+      <article><span><MapPin size={17} /></span><div><strong>Move to a safer place</strong><p>If you can, stay near other people and somewhere easy to identify.</p></div></article>
+      <article><span><UserRound size={17} /></span><div><strong>Contact someone you trust</strong><p>Share your location with a trusted person directly from your device.</p></div></article>
+      <article><span><Siren size={17} /></span><div><strong>For urgent emergencies</strong><p>Use your local emergency service contact; this app is not an emergency line.</p></div></article>
+    </div>
+  </>;
 }

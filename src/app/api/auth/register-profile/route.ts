@@ -1,25 +1,32 @@
 import { NextResponse } from "next/server";
 import { createSupabaseAdminClient, createSupabaseRequestClient, getBearerToken } from "@/lib/supabase";
 import { DHAKA_SERVICE_AREA_NAME } from "@/lib/dhaka-zones";
+import { isValidPublicSuperAdminCode } from "@/lib/super-admin-code";
 
 type RegistrationRequest = {
   email?: string;
   fullName?: string;
   requestedRole?: "PASSENGER" | "DRIVER" | "COMMUNITY_ADMIN" | "SUPER_ADMIN";
+  superAdminPasskey?: string;
+  superAdminCode?: string;
 };
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function POST(request: Request) {
-  let payload: RegistrationRequest;
+  let body: unknown;
   try {
-    payload = await request.json() as RegistrationRequest;
+    body = await request.json();
   } catch {
     return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
   }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ error: "Request body must be a JSON object." }, { status: 400 });
+  }
 
-  const email = payload.email?.trim().toLowerCase();
-  const fullName = payload.fullName?.trim();
+  const payload = body as RegistrationRequest;
+  const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
+  const fullName = typeof payload.fullName === "string" ? payload.fullName.trim() : "";
   const requestedRole = payload.requestedRole ?? "PASSENGER";
   if (
     !email
@@ -79,6 +86,57 @@ export async function POST(request: Request) {
   }
   if (existingProfile && existingProfile.society_id !== society.id) {
     return NextResponse.json({ error: "This account belongs to a different community." }, { status: 403 });
+  }
+
+  if (requestedRole === "SUPER_ADMIN") {
+    const suppliedCode = typeof payload.superAdminCode === "string"
+      ? payload.superAdminCode.trim()
+      : typeof payload.superAdminPasskey === "string"
+        ? payload.superAdminPasskey.trim()
+        : "";
+    if (!isValidPublicSuperAdminCode(suppliedCode)) {
+      return NextResponse.json({ error: "The Super Admin setup code is invalid." }, { status: 403 });
+    }
+
+    if (existingProfile?.is_active && existingProfile.role !== "PASSENGER") {
+      return NextResponse.json({ error: "This account already has an assigned staff role." }, { status: 409 });
+    }
+
+    const { data: pendingApplication, error: pendingLookupError } = await admin
+      .from("role_applications")
+      .select("id")
+      .eq("user_id", user.id)
+      .eq("status", "PENDING")
+      .maybeSingle();
+    if (pendingLookupError) {
+      console.error("Could not check the pending Super Admin registration application.", pendingLookupError);
+      return NextResponse.json({ error: "Your pending application could not be checked." }, { status: 503 });
+    }
+    if (pendingApplication) {
+      return NextResponse.json({ error: "A role application is already pending for this account." }, { status: 409 });
+    }
+
+    const profileData = {
+      role: "SUPER_ADMIN",
+      full_name: fullName,
+      email,
+      is_active: true,
+    };
+    const { error: profileError } = existingProfile
+      ? await admin.from("profiles").update(profileData).eq("id", user.id)
+      : await admin.from("profiles").insert({
+        id: user.id,
+        society_id: society.id,
+        ...profileData,
+        phone: user.phone ?? null,
+        preferred_lang: "EN",
+      });
+    if (profileError) {
+      console.error("Could not activate the Super Admin profile during registration.", profileError);
+      return NextResponse.json({ error: "Your Super Admin profile could not be created." }, { status: 503 });
+    }
+
+    return NextResponse.json({ message: "Your Super Admin profile is ready." });
   }
 
   if (requestedRole === "PASSENGER") {

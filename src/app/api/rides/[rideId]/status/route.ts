@@ -55,6 +55,8 @@ export async function POST(request: Request, context: RouteContext) {
       ? "A closer available driver has priority for this request."
       : message.includes("No online driver")
         ? "No driver has a fresh GPS location yet. Stay online and try again."
+        : message.includes("duty area")
+          ? "Choose an active duty area before accepting ride requests."
         : message.includes("recently active online vehicle")
           ? "Your assigned vehicle must be online with a fresh GPS location."
           : message.includes("no longer available")

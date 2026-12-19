@@ -6,12 +6,13 @@ export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   if (pathname.startsWith("/api/")) return NextResponse.next();
 
+  const isPublicHome = pathname === "/";
   const isAuthPage = pathname === "/login" || pathname.startsWith("/login/")
-    || pathname === "/register" || pathname === "/auth/callback";
+    || pathname === "/register" || pathname === "/auth/callback" || pathname === "/auth/reset-password";
   const supabaseConfig = getSupabasePublicConfig();
 
   if (!supabaseConfig) {
-    if (isAuthPage) return NextResponse.next();
+    if (isAuthPage || isPublicHome) return NextResponse.next();
     return NextResponse.redirect(new URL("/login?setup=required", request.url));
   }
 
@@ -30,7 +31,7 @@ export async function middleware(request: NextRequest) {
   });
 
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user && !isAuthPage) {
+  if (!user && !isAuthPage && !isPublicHome) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
@@ -38,5 +39,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|logo.png|title.png|sw.js|manifest.json).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|sw.js|manifest.json|.*\\.(?:png|jpg|jpeg|gif|webp|avif|svg)$).*)"],
 };

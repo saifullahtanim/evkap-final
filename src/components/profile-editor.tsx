@@ -2,6 +2,7 @@
 
 import { FormEvent, useState } from "react";
 import { Check, KeyRound, Mail, Phone, UserRound, X } from "lucide-react";
+import { authenticatedApiFetch } from "@/lib/api-client";
 import { getPasswordRules, isPasswordValid } from "@/lib/password-policy";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import type { AccountProfile } from "@/lib/account";
@@ -40,15 +41,13 @@ export function ProfileEditor({ profile, onClose, onProfileUpdated }: Props) {
 
     setSavingProfile(true);
     try {
-      const { error } = await getSupabaseBrowserClient()
-        .from("profiles")
-        .update({ full_name: fullName.trim(), phone: phone.trim() || null })
-        .eq("id", profile.id);
-      if (error) {
-        setProfileFeedback("Your details could not be saved. Please try again.");
-        return;
-      }
-      onProfileUpdated(fullName.trim(), phone.trim());
+      const response = await authenticatedApiFetch("/api/profile", {
+        method: "PATCH",
+        body: JSON.stringify({ fullName, phone }),
+      });
+      const result = await response.json() as { profile?: { full_name: string; phone: string | null }; error?: string };
+      if (!response.ok || !result.profile) throw new Error(result.error ?? "Your details could not be saved.");
+      onProfileUpdated(result.profile.full_name, result.profile.phone ?? "");
       setProfileFeedback("Your profile has been updated.");
     } catch (error) {
       setProfileFeedback(error instanceof Error ? error.message : "Your details could not be saved.");

@@ -9,7 +9,7 @@ export function AuthHeader() {
 
   return (
     <header className="auth-topbar">
-      <Link href="/login" className="auth-brand" aria-label="EVkap home">
+      <Link href="/" className="auth-brand" aria-label="EVkap home">
         <ProjectLogo className="brand-logo-auth" priority />
       </Link>
       <div className="auth-header-actions">

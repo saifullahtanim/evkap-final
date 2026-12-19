@@ -6,6 +6,7 @@ import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 
 loadEnv({ path: resolve(process.cwd(), "backend/.env") });
+loadEnv({ path: resolve(process.cwd(), ".env.local") });
 
 type RouteHandler = (request: Request, params: Record<string, string>) => Promise<Response | undefined>;
 type ApiRoute = {
@@ -21,6 +22,7 @@ const [
   dashboard,
   schedules,
   registerProfile,
+  verifySuperAdminCode,
   locations,
   resolveRidePlace,
   resolveLocation,
@@ -29,6 +31,7 @@ const [
   rideViaStop,
   roleApplications,
   societies,
+  adminOverview,
   profiles,
   batteries,
   adminRoutes,
@@ -44,6 +47,7 @@ const [
   import("../src/app/api/dashboard/route"),
   import("../src/app/api/schedules/route"),
   import("../src/app/api/auth/register-profile/route"),
+  import("../src/app/api/auth/verify-super-admin-code/route"),
   import("../src/app/api/locations/route"),
   import("../src/app/api/locations/resolve-place/route"),
   import("../src/app/api/locations/resolve/route"),
@@ -52,6 +56,7 @@ const [
   import("../src/app/api/rides/[rideId]/via-stop/route"),
   import("../src/app/api/admin/role-applications/route"),
   import("../src/app/api/admin/societies/route"),
+  import("../src/app/api/admin/overview/route"),
   import("../src/app/api/admin/profiles/route"),
   import("../src/app/api/admin/batteries/route"),
   import("../src/app/api/admin/routes/route"),
@@ -86,6 +91,7 @@ const apiRoutes: ApiRoute[] = [
   { method: "GET", path: "/api/schedules", handler: (request) => schedules.GET(request) },
   { method: "POST", path: "/api/schedules", handler: (request) => schedules.POST(request) },
   { method: "POST", path: "/api/auth/register-profile", handler: (request) => registerProfile.POST(request), limiter: authLimiter },
+  { method: "POST", path: "/api/auth/verify-super-admin-code", handler: (request) => verifySuperAdminCode.POST(request), limiter: authLimiter },
   { method: "GET", path: "/api/locations", handler: () => locations.GET() },
   { method: "POST", path: "/api/locations/resolve-place", handler: (request) => resolveRidePlace.POST(request), limiter: gpsLimiter },
   { method: "POST", path: "/api/locations/resolve", handler: (request) => resolveLocation.POST(request), limiter: gpsLimiter },
@@ -103,6 +109,7 @@ const apiRoutes: ApiRoute[] = [
   { method: "GET", path: "/api/admin/role-applications", handler: (request) => roleApplications.GET(request) },
   { method: "POST", path: "/api/admin/role-applications", handler: (request) => roleApplications.POST(request) },
   { method: "POST", path: "/api/admin/societies", handler: (request) => societies.POST(request) },
+  { method: "GET", path: "/api/admin/overview", handler: (request) => adminOverview.GET(request) },
   { method: "POST", path: "/api/admin/profiles", handler: (request) => profiles.POST(request) },
   { method: "POST", path: "/api/admin/batteries", handler: (request) => batteries.POST(request) },
   { method: "POST", path: "/api/admin/routes", handler: (request) => adminRoutes.POST(request) },
@@ -162,16 +169,23 @@ function stringParams(params: ExpressRequest["params"]): Record<string, string> 
 }
 
 const app = express();
-const allowedOrigins = (process.env.FRONTEND_ORIGINS ?? "http://localhost:3000,http://localhost:3001")
-  .split(",")
-  .map((origin) => origin.trim())
+const configuredOrigins = process.env.FRONTEND_ORIGINS
+  ?.split(",")
+  .map((origin) => origin.trim().replace(/\/+$/, ""))
   .filter(Boolean);
+const defaultOrigins = ["http://localhost:3000", "http://localhost:3001"];
+const allowedOrigins = new Set([
+  ...(configuredOrigins?.length ? configuredOrigins : defaultOrigins),
+  ...(process.env.NODE_ENV === "production" ? [] : defaultOrigins),
+]);
 
 app.disable("x-powered-by");
 app.use(helmet());
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || allowedOrigins.includes(origin)) {
+    const localDevelopmentOrigin = process.env.NODE_ENV !== "production"
+      && /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin ?? "");
+    if (!origin || allowedOrigins.has(origin) || localDevelopmentOrigin) {
       callback(null, true);
       return;
     }

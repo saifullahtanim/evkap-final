@@ -8,6 +8,8 @@ import { MAX_RIDE_PLACE_DISTANCE_METERS, type RidePlace, type RidePlaceTarget } 
 import type { RoadRouteOption } from "@/lib/road-routes";
 
 type MapPoint = { lat: number; lng: number };
+const NORMAL_AREA_MAP_ZOOM = 13;
+const MAX_ROUTE_MAP_ZOOM = 15;
 type MapVehicle = {
   id: string;
   driver: string;
@@ -29,10 +31,19 @@ type GoogleMarker = {
   setMap: (map: GoogleMap | null) => void;
   addListener: (event: string, listener: () => void) => void;
 };
+type GoogleMapListener = { remove: () => void };
+type GoogleMapClickEvent = {
+  latLng?: { lat: () => number; lng: () => number } | null;
+};
+type GooglePolyline = { setMap: (map: GoogleMap | null) => void };
 type GoogleMap = {
   setCenter: (point: MapPoint) => void;
   setZoom: (zoom: number) => void;
   fitBounds: (bounds: GoogleMapBounds, padding?: number) => void;
+  setMapTypeId: (mapTypeId: string) => void;
+  moveCamera: (options: { zoom?: number; tilt?: number; heading?: number }) => void;
+  getZoom: () => number | undefined;
+  addListener: (event: string, listener: (event: GoogleMapClickEvent) => void) => GoogleMapListener;
 };
 type GoogleMapBounds = { extend: (point: MapPoint) => void };
 type GoogleMapsApi = {
@@ -43,6 +54,9 @@ type GoogleMapsApi = {
     mapTypeId: string;
     fullscreenControl: boolean;
     streetViewControl: boolean;
+    zoomControl: boolean;
+    renderingType: string;
+    tiltInteractionEnabled: boolean;
   }) => GoogleMap;
   Marker: new (options: {
     map: GoogleMap;
@@ -51,6 +65,14 @@ type GoogleMapsApi = {
     label?: string;
     icon?: MapIcon;
   }) => GoogleMarker;
+  Polyline: new (options: {
+    map: GoogleMap;
+    path: MapPoint[];
+    strokeColor: string;
+    strokeOpacity: number;
+    strokeWeight: number;
+    zIndex: number;
+  }) => GooglePolyline;
   InfoWindow: new (options: { content: HTMLElement }) => {
     open: (options: { map: GoogleMap; anchor: GoogleMarker }) => void;
   };
@@ -166,10 +188,10 @@ function infoWindowContent(location: ServiceLocation): HTMLElement {
   content.appendChild(coordinates);
 
   const detailsLink = document.createElement("a");
-  detailsLink.href = `https://www.openstreetmap.org/?mlat=${location.latitude}&mlon=${location.longitude}#map=16/${location.latitude}/${location.longitude}`;
+  detailsLink.href = `https://www.google.com/maps/search/?api=1&query=${location.latitude},${location.longitude}`;
   detailsLink.target = "_blank";
   detailsLink.rel = "noreferrer";
-  detailsLink.textContent = "Open area in OpenStreetMap";
+  detailsLink.textContent = "Open area in Google Maps";
   content.appendChild(detailsLink);
 
   return content;
@@ -574,16 +596,38 @@ export default function DhakaMap({
   roadRoutes = [],
   selectedRoadRouteIndex = 0,
 }: DhakaMapProps) {
-  const usesOpenStreetMap = Boolean(onPlaceSelected);
   const mapElement = useRef<HTMLDivElement>(null);
   const map = useRef<GoogleMap | null>(null);
   const markers = useRef<GoogleMarker[]>([]);
+  const currentLocationMarker = useRef<GoogleMarker | null>(null);
+  const routeLines = useRef<GooglePolyline[]>([]);
+  const placeLookupAbort = useRef<AbortController | null>(null);
   const [mapsApi, setMapsApi] = useState<GoogleMapsApi | null>(null);
   const [mapError, setMapError] = useState("");
+  const [is3dView, setIs3dView] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [locationError, setLocationError] = useState("");
+  const [currentLocation, setCurrentLocation] = useState<MapPoint | null>(null);
+  const [selectedPlace, setSelectedPlace] = useState<MapPlace | null>(null);
+
+  const pickupLocation = serviceLocations.find((location) => location.nameEn === pickup);
+  const selectedLocation = pickupLocation ?? serviceLocations[0];
+  const destinationLocation = serviceLocations.find((location) => location.nameEn === destination);
+  const selectionArea = mapSelectionTarget === "pickup"
+    ? pickupLocation
+    : mapSelectionTarget === "destination"
+      ? destinationLocation
+      : undefined;
+  const selectedPlaceLabel = selectedPlace?.displayName
+    ?? pickupPlace?.displayName
+    ?? dropoffPlace?.displayName;
 
   useEffect(() => {
     const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY?.trim();
-    if (!apiKey || usesOpenStreetMap) return;
+    if (!apiKey) {
+      setMapError("Google Maps API key is missing. Showing the OpenStreetMap fallback.");
+      return;
+    }
 
     let active = true;
     loadGoogleMapsApi(apiKey)
@@ -592,10 +636,13 @@ export default function DhakaMap({
         map.current = new api.Map(mapElement.current, {
           center: { lat: DHAKA_CENTER[0], lng: DHAKA_CENTER[1] },
           zoom: 13,
-          mapTypeControl: true,
+          mapTypeControl: false,
           mapTypeId: "roadmap",
           fullscreenControl: true,
-          streetViewControl: true,
+          streetViewControl: false,
+          zoomControl: true,
+          renderingType: "VECTOR",
+          tiltInteractionEnabled: true,
         });
         setMapsApi(api);
       })
@@ -606,19 +653,47 @@ export default function DhakaMap({
 
     return () => {
       active = false;
+      placeLookupAbort.current?.abort();
+      markers.current.forEach((marker) => marker.setMap(null));
+      currentLocationMarker.current?.setMap(null);
+      routeLines.current.forEach((line) => line.setMap(null));
+      map.current = null;
     };
-  }, [usesOpenStreetMap]);
+  }, []);
+
+  useEffect(() => {
+    if (!mapsApi || !map.current) return;
+    map.current.setMapTypeId(is3dView ? "satellite" : "roadmap");
+    if (is3dView) {
+      map.current.moveCamera({
+        zoom: Math.min(map.current.getZoom() ?? NORMAL_AREA_MAP_ZOOM, 14),
+        tilt: 45,
+        heading: 24,
+      });
+    } else {
+      map.current.moveCamera({ tilt: 0, heading: 0 });
+    }
+  }, [is3dView, mapsApi]);
 
   useEffect(() => {
     if (!mapsApi || !map.current || serviceLocations.length === 0) return;
 
     markers.current.forEach((marker) => marker.setMap(null));
     markers.current = [];
-
-    const selectedLocation = serviceLocations.find((location) => location.nameEn === pickup) ?? serviceLocations[0];
-    const destinationLocation = serviceLocations.find((location) => location.nameEn === destination);
+    routeLines.current.forEach((line) => line.setMap(null));
+    routeLines.current = [];
     const bounds = new mapsApi.LatLngBounds();
     let hasBounds = false;
+    const fitBoundsAtZoom = (targetBounds: GoogleMapBounds, padding: number, maxZoom: number) => {
+      const currentMap = map.current;
+      if (!currentMap) return;
+      currentMap.fitBounds(targetBounds, padding);
+      const idleListener = currentMap.addListener("idle", () => {
+        idleListener.remove();
+        const fittedZoom = currentMap.getZoom();
+        if (fittedZoom !== undefined && fittedZoom > maxZoom) currentMap.setZoom(maxZoom);
+      });
+    };
     const addCoordinateMarker = (point: MapPoint, title: string, label: string, color: string) => {
       const marker = new mapsApi.Marker({
         map: map.current!,
@@ -687,14 +762,16 @@ export default function DhakaMap({
       }
     }
 
-    vehicles.forEach((vehicle) => {
-      if (
-        vehicle.status !== "Online"
-        || vehicle.latitude == null
-        || vehicle.longitude == null
-        || !vehicle.lastSeenAt
-        || Date.now() - new Date(vehicle.lastSeenAt).getTime() > 90_000
-      ) return;
+    if (selectedPlace && !pickupPlace && !dropoffPlace) {
+      addCoordinateMarker(
+        { lat: selectedPlace.latitude, lng: selectedPlace.longitude },
+        selectedPlace.displayName,
+        mapSelectionTarget === "destination" ? "D" : "P",
+        mapSelectionTarget === "destination" ? "#2379b8" : "#16835d",
+      );
+    }
+
+    vehicles.filter(isFreshOnlineVehicle).forEach((vehicle) => {
       const marker = new mapsApi.Marker({
         map: map.current!,
         position: { lat: vehicle.latitude, lng: vehicle.longitude },
@@ -704,26 +781,200 @@ export default function DhakaMap({
       markers.current.push(marker);
     });
 
-    if (showZones && hasBounds) {
-      map.current.fitBounds(bounds, 60);
+    roadRoutes.forEach((route, index) => {
+      const selected = index === selectedRoadRouteIndex;
+      routeLines.current.push(new mapsApi.Polyline({
+        map: map.current!,
+        path: route.coordinates.map(([lat, lng]) => ({ lat, lng })),
+        strokeColor: selected ? "#087f5b" : "#6f8792",
+        strokeOpacity: selected ? 0.94 : 0.48,
+        strokeWeight: selected ? 6 : 3,
+        zIndex: selected ? 2 : 1,
+      }));
+    });
+
+    const mapFocusLocation = mapSelectionTarget === "destination"
+      ? destinationLocation ?? selectedLocation
+      : selectedLocation;
+    const activePlace = mapSelectionTarget === "destination" ? dropoffPlace : pickupPlace;
+    if (mapSelectionTarget && mapFocusLocation) {
+      const focusPoint = selectedPlace ?? activePlace;
+      map.current.setCenter(focusPoint
+        ? { lat: focusPoint.latitude, lng: focusPoint.longitude }
+        : { lat: mapFocusLocation.latitude, lng: mapFocusLocation.longitude });
+      map.current.moveCamera({
+        zoom: focusPoint ? 17 : NORMAL_AREA_MAP_ZOOM,
+        tilt: is3dView ? 45 : 0,
+        heading: is3dView ? 24 : 0,
+      });
+    } else if (showZones && hasBounds) {
+      fitBoundsAtZoom(bounds, 72, NORMAL_AREA_MAP_ZOOM);
+      if (is3dView) map.current.moveCamera({ tilt: 45, heading: 24 });
+    } else if (roadRoutes[selectedRoadRouteIndex]?.coordinates.length) {
+      const routeBounds = new mapsApi.LatLngBounds();
+      roadRoutes[selectedRoadRouteIndex].coordinates.forEach(([lat, lng]) => routeBounds.extend({ lat, lng }));
+      fitBoundsAtZoom(routeBounds, 72, MAX_ROUTE_MAP_ZOOM);
+      if (is3dView) map.current.moveCamera({ tilt: 45, heading: 24 });
+    } else if (pickupPlace && dropoffPlace) {
+      fitBoundsAtZoom(bounds, 80, MAX_ROUTE_MAP_ZOOM);
+      if (is3dView) map.current.moveCamera({ tilt: 45, heading: 24 });
+    } else if (destinationLocation && destinationLocation.id !== selectedLocation?.id && hasBounds) {
+      fitBoundsAtZoom(bounds, 80, MAX_ROUTE_MAP_ZOOM);
+      if (is3dView) map.current.moveCamera({ tilt: 45, heading: 24 });
     } else if (selectedLocation) {
       map.current.setCenter({
-        lat: pickupPlace?.latitude ?? selectedLocation.latitude,
-        lng: pickupPlace?.longitude ?? selectedLocation.longitude,
+        lat: pickupPlace?.latitude ?? selectedPlace?.latitude ?? selectedLocation.latitude,
+        lng: pickupPlace?.longitude ?? selectedPlace?.longitude ?? selectedLocation.longitude,
       });
-      map.current.setZoom(pickupPlace ? 17 : 15);
+      map.current.moveCamera({
+        zoom: is3dView ? 14 : pickupPlace || selectedPlace ? 17 : NORMAL_AREA_MAP_ZOOM,
+        tilt: is3dView ? 45 : 0,
+        heading: is3dView ? 24 : 0,
+      });
     }
-  }, [destination, dropoffPlace, mapsApi, pickup, pickupPlace, serviceLocations, showZones, vehicles]);
+  }, [destination, destinationLocation, dropoffPlace, is3dView, mapSelectionTarget, mapsApi, pickup, pickupPlace, roadRoutes, selectedLocation, selectedPlace, selectedRoadRouteIndex, serviceLocations, showZones, vehicles]);
+
+  useEffect(() => {
+    if (!mapsApi || !map.current) return;
+    currentLocationMarker.current?.setMap(null);
+    currentLocationMarker.current = currentLocation
+      ? new mapsApi.Marker({
+        map: map.current,
+        position: currentLocation,
+        title: "Your current location",
+        label: "You",
+        icon: {
+          path: mapsApi.SymbolPath.CIRCLE,
+          scale: 9,
+          fillColor: "#385ed8",
+          fillOpacity: 1,
+          strokeColor: "#ffffff",
+          strokeWeight: 3,
+        },
+      })
+      : null;
+    return () => {
+      currentLocationMarker.current?.setMap(null);
+      currentLocationMarker.current = null;
+    };
+  }, [currentLocation, mapsApi]);
+
+  useEffect(() => {
+    setSelectedPlace(null);
+    setLocationError("");
+  }, [destination, pickup]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (!mapsApi || !instance || !mapSelectionTarget || !selectionArea || !onPlaceSelected) return;
+
+    const listener = instance.addListener("click", (event) => {
+      const latitude = event.latLng?.lat();
+      const longitude = event.latLng?.lng();
+      if (latitude === undefined || longitude === undefined) return;
+
+      const point = { lat: latitude, lng: longitude };
+      if (distanceBetweenMeters(selectionArea.latitude, selectionArea.longitude, point.lat, point.lng) > MAX_RIDE_PLACE_DISTANCE_METERS) {
+        setLocationError(`Choose a point within 2.5 km of ${selectionArea.nameEn}.`);
+        return;
+      }
+
+      placeLookupAbort.current?.abort();
+      const controller = new AbortController();
+      placeLookupAbort.current = controller;
+      setLocationError("");
+
+      void (async () => {
+        try {
+          const params = new URLSearchParams({
+            lat: String(point.lat),
+            lon: String(point.lng),
+            lang: "en",
+          });
+          const response = await fetch(`https://photon.komoot.io/reverse?${params.toString()}`, {
+            headers: { "Accept-Language": "en" },
+            signal: controller.signal,
+          });
+          if (!response.ok) throw new Error(`Map place lookup failed (${response.status}).`);
+          const place = parseMapPlaces(await response.json(), point)[0];
+          const coordinateLabel = `Map pin (${point.lat.toFixed(5)}, ${point.lng.toFixed(5)})`;
+          const selected: RidePlace = {
+            areaName: selectionArea.nameEn,
+            name: place?.name ?? "Map pin",
+            displayName: place?.displayName ?? coordinateLabel,
+            latitude: point.lat,
+            longitude: point.lng,
+          };
+
+          setSelectedPlace({
+            id: place?.id ?? `${point.lat},${point.lng}`,
+            name: selected.name,
+            displayName: selected.displayName,
+            latitude: point.lat,
+            longitude: point.lng,
+          });
+          onPlaceSelected(mapSelectionTarget, selected);
+          setLocationError(place ? "" : "No nearby place name was found; this map pin will be used.");
+          map.current?.setCenter(point);
+          map.current?.moveCamera({
+            zoom: 17,
+            tilt: is3dView ? 45 : 0,
+            heading: is3dView ? 24 : 0,
+          });
+        } catch (error: unknown) {
+          if (controller.signal.aborted) return;
+          setLocationError(error instanceof Error ? error.message : "Map place lookup failed.");
+        } finally {
+          if (placeLookupAbort.current === controller) placeLookupAbort.current = null;
+        }
+      })();
+    });
+
+    return () => listener.remove();
+  }, [is3dView, mapSelectionTarget, mapsApi, onPlaceSelected, selectionArea]);
+
+  function findMyLocation() {
+    if (!navigator.geolocation) {
+      setLocationError("Current location is not available in this browser.");
+      return;
+    }
+
+    setLocating(true);
+    setLocationError("");
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const point = { lat: position.coords.latitude, lng: position.coords.longitude };
+        setCurrentLocation(point);
+        map.current?.setCenter(point);
+        map.current?.moveCamera({
+          zoom: 17,
+          tilt: is3dView ? 45 : 0,
+          heading: is3dView ? 24 : 0,
+        });
+        setLocating(false);
+      },
+      (error) => {
+        const message = error.code === error.PERMISSION_DENIED
+          ? "Allow location access in your browser to find your position."
+          : error.code === error.POSITION_UNAVAILABLE
+            ? "Your current location could not be determined."
+            : "Finding your location timed out. Try again.";
+        setLocationError(message);
+        setLocating(false);
+      },
+      { enableHighAccuracy: true, timeout: 12_000, maximumAge: 15_000 },
+    );
+  }
 
   return (
-    <div className="zone-map">
+    <div className="zone-map" role="region" aria-label="Interactive Google Map of the selected Dhaka service area">
       <div
         ref={mapElement}
         className="zone-map-canvas google-map-canvas"
         aria-label="Google Map of selected service area"
-        style={{ visibility: mapError || !mapsApi || usesOpenStreetMap ? "hidden" : "visible" }}
+        style={{ visibility: mapError || !mapsApi ? "hidden" : "visible" }}
       />
-      {(mapError || !mapsApi || usesOpenStreetMap) && (
+      {(mapError || !mapsApi) && (
         <LocalServiceMap
           pickup={pickup}
           destination={destination}
@@ -738,7 +989,38 @@ export default function DhakaMap({
           selectedRoadRouteIndex={selectedRoadRouteIndex}
         />
       )}
-      {mapError && !usesOpenStreetMap && <span className="map-fallback-note map-fallback-status">{mapError}</span>}
+      {mapsApi && !mapError && (
+        <>
+          {mapSelectionTarget && selectionArea && (
+            <div className="map-selection-hint" role="status">
+              Click the map to set your {mapSelectionTarget} within {selectionArea.nameEn}
+            </div>
+          )}
+          <div className="google-map-controls">
+            <button
+              className="google-map-mode-button"
+              type="button"
+              aria-pressed={is3dView}
+              onClick={() => setIs3dView((value) => !value)}
+            >
+              {is3dView ? "2D map" : "3D view"}
+            </button>
+            <button
+              className="map-location-button"
+              type="button"
+              onClick={findMyLocation}
+              disabled={locating}
+              aria-label="Find my current location"
+              title="Find my current location"
+            >
+              <LocateFixed size={18} />
+            </button>
+          </div>
+          {selectedPlaceLabel && <div className="map-selected-place">{selectedPlaceLabel}</div>}
+          {locationError && <div className="map-fallback-note" role="status">{locationError}</div>}
+        </>
+      )}
+      {mapError && <span className="map-fallback-note map-fallback-status" role="status">{mapError}</span>}
     </div>
   );
 }

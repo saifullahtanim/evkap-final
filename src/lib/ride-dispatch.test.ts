@@ -3,7 +3,7 @@ import test from "node:test";
 import { findNearestAvailableDriverId, type DispatchVehicle } from "@/lib/ride-dispatch";
 
 const now = Date.parse("2026-12-15T04:00:00.000Z");
-const pickup = { latitude: 23.775, longitude: 90.411 };
+const pickup = { latitude: 23.775, longitude: 90.411, zoneId: "pickup-area" };
 
 function vehicle(
   id: string,
@@ -15,6 +15,7 @@ function vehicle(
   return {
     id,
     assigned_driver_id: driverId,
+    duty_zone_id: "other-area",
     operational_status: "ONLINE",
     last_lat: latitude,
     last_lng: longitude,
@@ -43,6 +44,30 @@ test("skips offline and busy drivers before choosing the next nearest", () => {
   ];
 
   assert.equal(findNearestAvailableDriverId(vehicles, pickup, new Set(["driver-busy"]), now), "driver-next");
+});
+
+test("prefers an eligible driver whose duty area matches the pickup", () => {
+  const vehicles = [
+    vehicle("nearest-elsewhere", "driver-elsewhere", 23.7751, 90.4111),
+    vehicle("local", "driver-local", 23.79, 90.42, { duty_zone_id: "pickup-area" }),
+  ];
+
+  assert.equal(findNearestAvailableDriverId(vehicles, pickup, new Set(), now), "driver-local");
+});
+
+test("falls back to other duty areas when no pickup-area driver is eligible", () => {
+  const vehicles = [
+    vehicle("busy-local", "driver-busy-local", 23.7751, 90.4111, { duty_zone_id: "pickup-area" }),
+    vehicle("fallback", "driver-fallback", 23.78, 90.414),
+  ];
+
+  assert.equal(findNearestAvailableDriverId(vehicles, pickup, new Set(["driver-busy-local"]), now), "driver-fallback");
+});
+
+test("does not dispatch drivers without a selected duty area", () => {
+  const vehicles = [vehicle("no-area", "driver-no-area", 23.7751, 90.4111, { duty_zone_id: null })];
+
+  assert.equal(findNearestAvailableDriverId(vehicles, pickup, new Set(), now), null);
 });
 
 test("does not dispatch without pickup coordinates or a live driver", () => {

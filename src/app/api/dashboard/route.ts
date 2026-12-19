@@ -76,7 +76,7 @@ export async function GET(request: Request) {
       .eq("society_id", profile.society_id)
       .limit(200),
     admin.from("vehicles")
-      .select("id, assigned_driver_id, current_zone_id, registration_no, operational_status, last_lat, last_lng, last_seen_at")
+      .select("id, assigned_driver_id, current_zone_id, duty_zone_id, registration_no, operational_status, last_lat, last_lng, last_seen_at")
       .eq("society_id", profile.society_id)
       .order("created_at", { ascending: false })
       .limit(200),
@@ -97,19 +97,33 @@ export async function GET(request: Request) {
       .limit(500),
   ]);
 
-  const failedQuery = [
-    zonesResult.error,
-    ridesResult.error,
-    paymentsResult.error,
-    vehiclesResult.error,
-    alertsResult.error,
-    batteriesResult.error,
-    routesResult.error,
-    profilesResult.error,
-  ].find(Boolean);
-  if (failedQuery) {
-    console.error("Could not load dashboard records.", failedQuery);
-    return NextResponse.json({ error: "Dashboard data could not be loaded." }, { status: 503 });
+  const failedQueries = [
+    { resource: "service areas", error: zonesResult.error },
+    { resource: "rides", error: ridesResult.error },
+    { resource: "payments", error: paymentsResult.error },
+    { resource: "vehicles", error: vehiclesResult.error },
+    { resource: "safety alerts", error: alertsResult.error },
+    { resource: "batteries", error: batteriesResult.error },
+    { resource: "routes", error: routesResult.error },
+    { resource: "profiles", error: profilesResult.error },
+  ].filter((result) => result.error);
+  if (failedQueries.length) {
+    console.error("Could not load dashboard records.", failedQueries.map(({ resource, error }) => ({
+      resource,
+      code: error?.code,
+      message: error?.message,
+    })));
+    const schemaOutdated = failedQueries.some(({ error }) => (
+      error?.code === "42703"
+      || error?.code === "42P01"
+      || error?.code === "42883"
+      || error?.code === "PGRST204"
+      || error?.code === "PGRST205"
+    ));
+    const errorMessage = schemaOutdated
+      ? "Your database needs the latest updates. Apply the pending Supabase migrations and try again."
+      : "We couldn't load the dashboard right now. Please try again in a moment.";
+    return NextResponse.json({ error: errorMessage }, { status: 503 });
   }
 
   let rides = ridesResult.data ?? [];
@@ -119,6 +133,11 @@ export async function GET(request: Request) {
       (profilesResult.data ?? [])
         .filter((member) => member.role === "DRIVER" && member.is_active)
         .map((member) => member.id),
+    );
+    const activeDutyZoneIds = new Set(
+      (zonesResult.data ?? [])
+        .filter((zone) => zone.is_active)
+        .map((zone) => zone.id),
     );
     const busyDriverIds = new Set(
       rides.flatMap((ride) => (
@@ -136,11 +155,15 @@ export async function GET(request: Request) {
 
       return findNearestAvailableDriverId(
         (vehiclesResult.data ?? []).filter((vehicle) => (
-          vehicle.assigned_driver_id !== null && activeDriverIds.has(vehicle.assigned_driver_id)
+          vehicle.assigned_driver_id !== null
+          && vehicle.duty_zone_id !== null
+          && activeDutyZoneIds.has(vehicle.duty_zone_id)
+          && activeDriverIds.has(vehicle.assigned_driver_id)
         )),
         {
           latitude: ride.pickup_latitude ?? pickupZone.center_lat,
           longitude: ride.pickup_longitude ?? pickupZone.center_lng,
+          zoneId: pickupZone.id,
         },
         busyDriverIds,
       ) === profile.id;

@@ -1,6 +1,8 @@
 import { redirect } from "next/navigation";
 import { EvkapDashboard } from "@/components/evkap-dashboard";
+import { PublicHome } from "@/components/public-home";
 import type { AccountRole } from "@/lib/account";
+import { getSupabasePublicConfig } from "@/lib/supabase-config";
 import { getSupabaseServerClient } from "@/lib/supabase-server";
 
 export const dynamic = "force-dynamic";
@@ -10,9 +12,16 @@ function isAccountRole(role: string): role is AccountRole {
 }
 
 export default async function Home() {
+  if (!getSupabasePublicConfig()) return <PublicHome />;
+
   const supabase = await getSupabaseServerClient();
-  const { data: { user }, error: userError } = await supabase.auth.getUser();
-  if (userError || !user) redirect("/login");
+  const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError) redirect("/login?auth=unavailable");
+  if (!session) return <PublicHome />;
+
+  const { data: { user }, error: userError } = await supabase.auth.getUser(session.access_token);
+  if (userError) redirect("/login?auth=unavailable");
+  if (!user) return <PublicHome />;
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")

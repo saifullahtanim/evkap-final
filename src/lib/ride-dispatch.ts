@@ -3,6 +3,7 @@ import { distanceBetweenMeters } from "@/lib/dhaka-zones";
 export type DispatchVehicle = {
   id: string;
   assigned_driver_id: string | null;
+  duty_zone_id: string | null;
   operational_status: string;
   last_lat: number | null;
   last_lng: number | null;
@@ -12,6 +13,7 @@ export type DispatchVehicle = {
 export type PickupCoordinates = {
   latitude: number | null;
   longitude: number | null;
+  zoneId?: string;
 };
 
 export function findNearestAvailableDriverId(
@@ -22,10 +24,12 @@ export function findNearestAvailableDriverId(
 ) {
   if (pickup.latitude === null || pickup.longitude === null) return null;
 
-  let nearest: { driverId: string; distance: number } | null = null;
+  let nearestInPickupZone: { driverId: string; distance: number } | null = null;
+  let nearestElsewhere: { driverId: string; distance: number } | null = null;
   for (const vehicle of vehicles) {
     if (
       !vehicle.assigned_driver_id
+      || !vehicle.duty_zone_id
       || busyDriverIds.has(vehicle.assigned_driver_id)
       || vehicle.operational_status !== "ONLINE"
       || vehicle.last_lat === null
@@ -42,14 +46,22 @@ export function findNearestAvailableDriverId(
       pickup.latitude,
       pickup.longitude,
     );
+    const currentNearest: { driverId: string; distance: number } | null = pickup.zoneId && vehicle.duty_zone_id === pickup.zoneId
+      ? nearestInPickupZone
+      : nearestElsewhere;
     if (
-      !nearest
-      || distance < nearest.distance
-      || (distance === nearest.distance && vehicle.assigned_driver_id < nearest.driverId)
+      !currentNearest
+      || distance < currentNearest.distance
+      || (distance === currentNearest.distance && vehicle.assigned_driver_id < currentNearest.driverId)
     ) {
-      nearest = { driverId: vehicle.assigned_driver_id, distance };
+      const nearest: { driverId: string; distance: number } = {
+        driverId: vehicle.assigned_driver_id,
+        distance,
+      };
+      if (pickup.zoneId && vehicle.duty_zone_id === pickup.zoneId) nearestInPickupZone = nearest;
+      else nearestElsewhere = nearest;
     }
   }
 
-  return nearest?.driverId ?? null;
+  return nearestInPickupZone?.driverId ?? nearestElsewhere?.driverId ?? null;
 }

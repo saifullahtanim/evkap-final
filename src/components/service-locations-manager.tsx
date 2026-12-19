@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { LoaderCircle, MapPin, Plus } from "lucide-react";
-import { AuthLocaleProvider, useAuthLocale } from "@/components/auth-locale";
+import { useAuthLocale } from "@/components/auth-locale";
 import { apiUrl } from "@/lib/api-client";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import type { ServiceLocation } from "@/lib/dhaka-zones";
@@ -11,7 +11,7 @@ type ManagedLocation = ServiceLocation & { active: boolean };
 type LocationsResponse = { locations?: ManagedLocation[]; error?: string };
 
 export function ServiceLocationsManager() {
-  return <AuthLocaleProvider><ServiceLocationsManagerContent /></AuthLocaleProvider>;
+  return <ServiceLocationsManagerContent />;
 }
 
 function ServiceLocationsManagerContent() {

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Check, LoaderCircle, Shield, X } from "lucide-react";
-import { AuthLocaleProvider, useAuthLocale } from "@/components/auth-locale";
+import { useAuthLocale } from "@/components/auth-locale";
 import { apiUrl } from "@/lib/api-client";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import type { AccountRole } from "@/lib/account";
@@ -22,7 +22,7 @@ const roleLabels: Record<RoleApplication["requested_role"], string> = {
 };
 
 export function RoleApplicationsManager() {
-  return <AuthLocaleProvider><RoleApplicationsManagerContent /></AuthLocaleProvider>;
+  return <RoleApplicationsManagerContent />;
 }
 
 function RoleApplicationsManagerContent() {
