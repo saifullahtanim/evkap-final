@@ -52,6 +52,7 @@ type GoogleMapsApi = {
     mapTypeControl: boolean;
     mapTypeId: string;
     fullscreenControl: boolean;
+    rotateControl: boolean;
     streetViewControl: boolean;
     zoomControl: boolean;
     renderingType: string;
@@ -259,6 +260,7 @@ export default function DhakaMap({
           mapTypeControl: false,
           mapTypeId: "roadmap",
           fullscreenControl: true,
+          rotateControl: false,
           streetViewControl: false,
           zoomControl: true,
           renderingType: "VECTOR",

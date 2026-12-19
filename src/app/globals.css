@@ -2019,22 +2019,6 @@ td { padding: 11px 13px; color: #64766a; border-bottom: 1px solid #f0f2ef; font-
   background: #e9f0e5;
 }
 
-.map-service-area-badge {
-  position: absolute;
-  z-index: 9;
-  top: 12px;
-  right: 16px;
-  padding: 7px 10px;
-  color: #586976;
-  background: #ffffffed;
-  border: 1px solid #e4e8eb;
-  border-radius: 999px;
-  box-shadow: 0 3px 12px #20342618;
-  font-size: 8px;
-  font-weight: 750;
-  letter-spacing: .45px;
-}
-
 .ride-map {
   position: absolute;
   inset: 0;

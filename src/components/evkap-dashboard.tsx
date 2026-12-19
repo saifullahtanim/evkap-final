@@ -1366,7 +1366,6 @@ function PassengerOverview({
     <section className="ride-map-card">
       <div className="ride-map-topline"><span><MapPin size={15} /> LIVE SERVICE MAP</span></div>
       <div className="ride-map-visual">
-        <div className="map-service-area-badge">SERVICE AREA</div>
         <ZoneMap
           key="passenger-map"
           vehicles={availableVehicles}
