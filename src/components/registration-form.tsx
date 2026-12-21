@@ -129,6 +129,10 @@ export function RegistrationForm({ role: fixedRole }: { role?: AccountRole }) {
       setFeedback(t("Choose an account type to continue."));
       return;
     }
+    if (fixedRole && requestedRole !== fixedRole) {
+      setFeedback(t("This registration request does not match this workspace."));
+      return;
+    }
 
     socialRegistrationStarted.current = true;
     const role = requestedRole as RegistrationRole;
@@ -162,7 +166,7 @@ export function RegistrationForm({ role: fixedRole }: { role?: AccountRole }) {
         setFeedback(t("Social sign-in could not be completed. Check your provider setup and try again."));
       }
     })();
-  }, [submitProfile, t]);
+  }, [fixedRole, submitProfile, t]);
 
   async function handleRegister(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -189,7 +193,7 @@ export function RegistrationForm({ role: fixedRole }: { role?: AccountRole }) {
       return;
     }
     if (!socialRegistration && !captchaSiteKey) {
-      setFeedback(t("CAPTCHA is not configured. Add the Turnstile site key to .env.local."));
+      setFeedback(t("CAPTCHA is not configured. Set NEXT_PUBLIC_TURNSTILE_SITE_KEY in your hosting environment and redeploy."));
       return;
     }
     if (!socialRegistration && !captchaToken) {
@@ -322,7 +326,7 @@ export function RegistrationForm({ role: fixedRole }: { role?: AccountRole }) {
     setFeedback("");
     setVerificationNotice("");
     if (!captchaSiteKey) {
-      setFeedback(t("CAPTCHA is not configured. Add the Turnstile site key to .env.local."));
+      setFeedback(t("CAPTCHA is not configured. Set NEXT_PUBLIC_TURNSTILE_SITE_KEY in your hosting environment and redeploy."));
       return;
     }
     if (!captchaToken) {
@@ -403,7 +407,7 @@ export function RegistrationForm({ role: fixedRole }: { role?: AccountRole }) {
             <>
               <div className="registration-role-heading">
                 <h1>{roleName}</h1>
-                {step === "details" && fixedRole !== "SUPER_ADMIN" && (
+                {step === "details" && !fixedRole && (
                   <button className="registration-change-role" onClick={() => { setSelectedRole(null); setFeedback(""); }} type="button">
                     {t("Change account type")}
                   </button>

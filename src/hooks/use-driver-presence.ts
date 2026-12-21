@@ -17,6 +17,10 @@ export type DriverVehicleRegistration = {
   chassisNo: string;
   motorNo: string;
 };
+export type DriverManualLocation = {
+  latitude: number;
+  longitude: number;
+};
 
 function currentPosition() {
   return new Promise<GeolocationPosition>((resolve, reject) => {
@@ -44,6 +48,7 @@ function positionErrorMessage(error: unknown) {
 export function useDriverPresence(enabled: boolean) {
   const [vehicleId, setVehicleId] = useState("");
   const [dutyZoneId, setDutyZoneId] = useState("");
+  const [manualLocation, setManualLocation] = useState<DriverManualLocation | null>(null);
   const [online, setOnline] = useState(false);
   const [isLoading, setIsLoading] = useState(enabled);
   const [isUpdating, setIsUpdating] = useState(false);
@@ -88,7 +93,7 @@ export function useDriverPresence(enabled: boolean) {
     if (!response.ok) throw new Error(result.error ?? "Driver availability could not be updated.");
   }, []);
 
-  const sendPosition = useCallback(async (position: GeolocationPosition, accessToken: string) => {
+  const sendCoordinates = useCallback(async (latitude: number, longitude: number, accessToken: string) => {
     const now = Date.now();
     if (now - lastSentAt.current < 12000) return;
     lastSentAt.current = now;
@@ -99,13 +104,21 @@ export function useDriverPresence(enabled: boolean) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
+        latitude,
+        longitude,
       }),
     });
     const result = await response.json() as ApiResponse;
     if (!response.ok) throw new Error(result.error ?? "Your current zone could not be updated.");
   }, []);
+  const sendPosition = useCallback(
+    (position: GeolocationPosition, accessToken: string) => sendCoordinates(
+      position.coords.latitude,
+      position.coords.longitude,
+      accessToken,
+    ),
+    [sendCoordinates],
+  );
 
   const goOfflineAfterGpsFailure = useCallback(async (trackingError: unknown, assignedVehicleId: string) => {
     const message = positionErrorMessage(trackingError);
@@ -142,6 +155,18 @@ export function useDriverPresence(enabled: boolean) {
         .catch((trackingError: unknown) => goOfflineAfterGpsFailure(trackingError, assignedVehicleId));
     }, 25000);
   }, [goOfflineAfterGpsFailure, sendPosition]);
+
+  const startManualTracking = useCallback((
+    accessToken: string,
+    assignedVehicleId: string,
+    location: DriverManualLocation,
+  ) => {
+    stopTracking();
+    heartbeat.current = window.setInterval(() => {
+      void sendCoordinates(location.latitude, location.longitude, accessToken)
+        .catch((trackingError: unknown) => goOfflineAfterGpsFailure(trackingError, assignedVehicleId));
+    }, 25000);
+  }, [goOfflineAfterGpsFailure, sendCoordinates, stopTracking]);
 
   useEffect(() => {
     if (!enabled) {
@@ -221,15 +246,21 @@ export function useDriverPresence(enabled: boolean) {
         await updatePresence(accessToken, "OFFLINE", vehicleId);
         stopTracking();
         setOnline(false);
+        setManualLocation(null);
         return;
       }
 
       if (!dutyZoneId) throw new Error("Choose your duty area before going online.");
-      const position = await currentPosition();
+      const position = manualLocation ? null : await currentPosition();
       await updatePresence(accessToken, "ONLINE", vehicleId, dutyZoneId);
       try {
-        await sendPosition(position, accessToken);
-        startTracking(accessToken, vehicleId);
+        if (manualLocation) {
+          await sendCoordinates(manualLocation.latitude, manualLocation.longitude, accessToken);
+          startManualTracking(accessToken, vehicleId, manualLocation);
+        } else if (position) {
+          await sendPosition(position, accessToken);
+          startTracking(accessToken, vehicleId);
+        }
       } catch (trackingError) {
         stopTracking();
         await updatePresence(accessToken, "OFFLINE", vehicleId);
@@ -241,7 +272,30 @@ export function useDriverPresence(enabled: boolean) {
     } finally {
       setIsUpdating(false);
     }
-  }, [dutyZoneId, isUpdating, online, sendPosition, startTracking, stopTracking, updatePresence, vehicleId]);
+  }, [
+    dutyZoneId,
+    isUpdating,
+    manualLocation,
+    online,
+    sendCoordinates,
+    sendPosition,
+    startManualTracking,
+    startTracking,
+    stopTracking,
+    updatePresence,
+    vehicleId,
+  ]);
+
+  const selectManualLocation = useCallback((location: DriverManualLocation) => {
+    if (online || isUpdating) return;
+    setError("");
+    setManualLocation(location);
+  }, [isUpdating, online]);
+
+  const clearManualLocation = useCallback(() => {
+    if (online || isUpdating) return;
+    setManualLocation(null);
+  }, [isUpdating, online]);
 
   const changeDutyZone = useCallback(async (nextDutyZoneId: string) => {
     if (!nextDutyZoneId || !vehicleId || online || isUpdating) return;
@@ -251,6 +305,7 @@ export function useDriverPresence(enabled: boolean) {
       const accessToken = await getApiAccessToken();
       await updatePresence(accessToken, "OFFLINE", vehicleId, nextDutyZoneId);
       setDutyZoneId(nextDutyZoneId);
+      setManualLocation(null);
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : "Duty area could not be updated.");
     } finally {
@@ -292,6 +347,9 @@ export function useDriverPresence(enabled: boolean) {
     isLoading,
     isUpdating,
     error,
+    manualLocation,
+    selectManualLocation,
+    clearManualLocation,
     toggleOnline,
     changeDutyZone,
     registerVehicle,

@@ -3,13 +3,14 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Building2, CarFront, Eye, EyeOff, KeyRound, Mail, UserRound } from "lucide-react";
+import { AlertCircle, ArrowRight, Building2, CarFront, CheckCircle2, Eye, EyeOff, KeyRound, Mail, UserRound } from "lucide-react";
 import type { TurnstileInstance } from "@marsidev/react-turnstile";
 import type { AccountRole } from "@/lib/account";
 import { AuthCaptcha } from "@/components/auth-captcha";
 import { getSupabaseBrowserClient, isSupabaseBrowserConfigured } from "@/lib/supabase-browser";
 import { AuthHeader } from "@/components/auth-header";
 import { useAuthLocale } from "@/components/auth-locale";
+import { workspaceHostnameForRole } from "@/lib/workspace-domains";
 import { useBrandTransition } from "@/components/brand-transition";
 import { ProjectLogo } from "@/components/project-logo";
 import { OrganizationPasskeyInput, useOrganizationPasskeyValidation } from "@/components/organization-passkey-input";
@@ -22,6 +23,14 @@ const roleLabels: Record<AccountRole, string> = {
   COMMUNITY_ADMIN: "Community Admin",
   SUPER_ADMIN: "Organization",
 };
+
+function accountRoleFor(value: unknown): AccountRole | null {
+  if (value === "PASSENGER") return "PASSENGER";
+  if (value === "DRIVER") return "DRIVER";
+  if (value === "COMMUNITY_ADMIN") return "COMMUNITY_ADMIN";
+  if (value === "SUPER_ADMIN") return "SUPER_ADMIN";
+  return null;
+}
 
 const accountRoles = [
   { role: "PASSENGER", title: "Passenger", Icon: UserRound },
@@ -51,6 +60,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
   const [resetSent, setResetSent] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [feedbackIsSuccess, setFeedbackIsSuccess] = useState(false);
+  const [workspaceMismatchRole, setWorkspaceMismatchRole] = useState<AccountRole | null>(null);
   const [organizationResetRequested, setOrganizationResetRequested] = useState(false);
 
   function resetCaptcha() {
@@ -59,9 +69,23 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
     captchaRef.current?.reset();
   }
 
+  function resetSignInInputs() {
+    setEmail("");
+    setPassword("");
+    setOrganizationPasskey("");
+    setOrganizationPasskeyInvalid(false);
+    setWorkspaceMismatchRole(null);
+    setShowPassword(false);
+    resetCaptcha();
+  }
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get("social") === "failed") {
+    if (params.get("workspace") === "mismatch") {
+      setFeedback(t("This signed-in account is not assigned to this subdomain. Sign in with an account for the selected workspace."));
+    } else if (params.get("workspace") === "unavailable") {
+      setFeedback(t("We could not verify this account's workspace. Please try again in a moment."));
+    } else if (params.get("social") === "failed") {
       setFeedback(t("Social sign-in could not be completed. Check your provider setup and try again."));
     } else if (params.get("reset") === "failed") {
       setFeedback(t("That password reset link is invalid or expired. Request another one."));
@@ -95,7 +119,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
       return;
     }
     if (!captchaSiteKey) {
-      setFeedback(t("CAPTCHA is not configured. Add the Turnstile site key to .env.local."));
+      setFeedback(t("CAPTCHA is not configured. Set NEXT_PUBLIC_TURNSTILE_SITE_KEY in your hosting environment and redeploy."));
       return;
     }
     if (!captchaToken) {
@@ -178,7 +202,8 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
       if (signInError || !signInData.user) {
         setFeedback(t(signInError?.message.toLowerCase().includes("captcha")
           ? "CAPTCHA verification failed. Please try again."
-          : "Those sign-in details were not accepted. Check them and try again."));
+          : "Email or password is incorrect. Check your details and try again."));
+        resetSignInInputs();
         return;
       }
       organizationSessionNeedsCleanup = role === "SUPER_ADMIN";
@@ -193,15 +218,27 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
       if (profileError || !profile || profile.role !== role) {
         const { error: signOutError } = await supabase.auth.signOut();
         if (signOutError) {
+          resetSignInInputs();
           setFeedback(t("This account cannot use this sign-in page, and the session could not be cleared. Close this tab and try again."));
           return;
         }
         organizationSessionNeedsCleanup = false;
-        setFeedback(
-          profileError || !profile
-            ? t("This account does not have an active EVkap profile. Contact your administrator.")
-            : t(`This account is not assigned to the ${roleLabels[role]} workspace.`),
-        );
+        const assignedRole = !profileError && profile ? accountRoleFor(profile.role) : null;
+        resetSignInInputs();
+        if (assignedRole) {
+          setWorkspaceMismatchRole(assignedRole);
+          if (!fixedRole && assignedRole !== "SUPER_ADMIN") setSelectedRole(assignedRole);
+          const message = !fixedRole && assignedRole !== "SUPER_ADMIN"
+            ? t("This account is assigned to the {workspace} workspace. We selected it. Enter your email and password again.")
+            : t("This account is assigned to the {workspace} workspace. Use that workspace's sign-in page to continue.");
+          setFeedback(message.replace("{workspace}", t(roleLabels[assignedRole])));
+        } else {
+          setFeedback(
+            profileError || !profile
+              ? t("This account does not have an active EVkap profile. Contact your administrator.")
+              : t("This account belongs to a different workspace. Choose the workspace assigned to your account and try again."),
+          );
+        }
         return;
       }
 
@@ -218,12 +255,14 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
         if (!passkeyResponse.ok) {
           const { error: signOutError } = await supabase.auth.signOut();
           if (signOutError) {
+            resetSignInInputs();
             setFeedback(t("The organization passkey was not accepted, and the session could not be cleared. Close this tab and try again."));
             return;
           }
           organizationSessionNeedsCleanup = false;
+          resetSignInInputs();
           if (passkeyResponse.status === 403 && passkeyResult.error === "The organization passkey was not accepted.") {
-            setOrganizationPasskeyInvalid(true);
+            setFeedback(t("The organization passkey was not accepted."));
           } else {
             setFeedback(t(passkeyResult.error ?? "The organization passkey was not accepted."));
           }
@@ -241,14 +280,17 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
         try {
           const { error: signOutError } = await getSupabaseBrowserClient().auth.signOut();
           if (signOutError) {
+            if (!isResettingPassword) resetSignInInputs();
             setFeedback(t("The organization sign-in could not be verified, and the session could not be cleared. Close this tab and try again."));
             return;
           }
         } catch {
+          if (!isResettingPassword) resetSignInInputs();
           setFeedback(t("The organization sign-in could not be verified, and the session could not be cleared. Close this tab and try again."));
           return;
         }
       }
+      if (!isResettingPassword) resetSignInInputs();
       setFeedback(error instanceof Error && t(error.message) !== error.message
         ? t(error.message)
         : t("Something went wrong. Please try again."));
@@ -258,6 +300,10 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
       resetCaptcha();
     }
   }
+
+  const feedbackHeading = workspaceMismatchRole
+    ? !fixedRole && workspaceMismatchRole !== "SUPER_ADMIN" ? "Workspace selected" : "Wrong workspace"
+    : feedbackIsSuccess ? "Request received" : "Sign-in failed";
 
   return (
     <main className="auth-page">
@@ -283,8 +329,23 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
             </div>
           )}
           {feedback && (
-            <div className={feedbackIsSuccess ? "auth-feedback auth-feedback-success" : "auth-feedback auth-feedback-error"} role={feedbackIsSuccess ? "status" : "alert"}>
-              {feedback}
+            <div
+              className={`auth-feedback auth-feedback-rich ${feedbackIsSuccess ? "auth-feedback-success" : "auth-feedback-error"}${workspaceMismatchRole ? " auth-feedback-workspace" : ""}`}
+              role={feedbackIsSuccess ? "status" : "alert"}
+            >
+              <span aria-hidden="true" className="auth-feedback-symbol">
+                {feedbackIsSuccess ? <CheckCircle2 size={18} /> : <AlertCircle size={18} />}
+              </span>
+              <div className="auth-feedback-copy">
+                <strong>{t(feedbackHeading)}</strong>
+                <span>{feedback}</span>
+                {workspaceMismatchRole && (fixedRole || workspaceMismatchRole === "SUPER_ADMIN") && (
+                  <a href={`https://${workspaceHostnameForRole(workspaceMismatchRole)}`}>
+                    {t(workspaceMismatchRole === "SUPER_ADMIN" ? "Go to Organization sign in" : "Go to the correct workspace")}
+                    <ArrowRight size={14} />
+                  </a>
+                )}
+              </div>
             </div>
           )}
 
@@ -297,7 +358,11 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
                     aria-pressed={selectedRole === accountRole}
                     className={selectedRole === accountRole ? "auth-role-option is-selected" : "auth-role-option"}
                     key={accountRole}
-                    onClick={() => { setSelectedRole(accountRole); setFeedback(""); }}
+                    onClick={() => {
+                      setSelectedRole(accountRole);
+                      setFeedback("");
+                      setWorkspaceMismatchRole(null);
+                    }}
                     type="button"
                   >
                     <Icon size={18} />
@@ -325,6 +390,9 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
                   autoComplete="email"
                   onChange={(event) => {
                     setEmail(event.target.value);
+                    setFeedback("");
+                    setFeedbackIsSuccess(false);
+                    setWorkspaceMismatchRole(null);
                     if (resetSent || organizationResetRequested) {
                       setResetSent(false);
                       setOrganizationResetRequested(false);
@@ -344,7 +412,12 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
               <span>{t("Password")}</span>
               <span className="auth-input-wrap">
                 <KeyRound size={17} />
-                <input autoComplete="current-password" onChange={(event) => setPassword(event.target.value)} placeholder={t("Enter your password")} required type={showPassword ? "text" : "password"} value={password} />
+                <input autoComplete="current-password" onChange={(event) => {
+                  setPassword(event.target.value);
+                  setFeedback("");
+                  setFeedbackIsSuccess(false);
+                  setWorkspaceMismatchRole(null);
+                }} placeholder={t("Enter your password")} required type={showPassword ? "text" : "password"} value={password} />
                 <button className="auth-password-toggle" type="button" aria-label={t(showPassword ? "Hide password" : "Show password")} onClick={() => setShowPassword((value) => !value)}>
                   {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                 </button>
@@ -359,6 +432,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
                   setOrganizationPasskeyInvalid(false);
                   setFeedback("");
                   setFeedbackIsSuccess(false);
+                  setWorkspaceMismatchRole(null);
                 }}
                 status={organizationPasskeyValidation.status}
                 statusMessage={organizationPasskeyValidation.message}
@@ -427,7 +501,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
               {fixedRole === "SUPER_ADMIN"
                 ? <span>{t("Need an organization account?")} <Link href="/register/organization">{t("Sign up")}</Link></span>
                 : fixedRole
-                ? <Link href="/login">{t("Back to regular login")}</Link>
+                ? <span>{t("Don't have an account?")} <Link href={`/register/${fixedRole.toLowerCase().replaceAll("_", "-")}`}>{t("Sign up")}</Link></span>
                 : <span>{t("Don't have an account?")} <Link href="/register">{t("Sign up")}</Link></span>}
             </div>
           )}

@@ -42,7 +42,11 @@ import { ServiceLocationsManager } from "@/components/service-locations-manager"
 import { SuperAdminOverview } from "@/components/super-admin-overview";
 import { useAuthLocale } from "@/components/auth-locale";
 import { useBrandTransition } from "@/components/brand-transition";
-import { useDriverPresence, type DriverVehicleRegistration } from "@/hooks/use-driver-presence";
+import {
+  useDriverPresence,
+  type DriverManualLocation,
+  type DriverVehicleRegistration,
+} from "@/hooks/use-driver-presence";
 import type { AccountProfile, AccountRole } from "@/lib/account";
 import { apiUrl, authenticatedApiFetch, getApiAccessToken } from "@/lib/api-client";
 import {
@@ -1404,7 +1408,10 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
             online={driverPresence.online}
             availabilityBusy={driverPresence.isLoading || driverPresence.isUpdating}
             hasVehicle={Boolean(driverPresence.vehicleId)}
+            manualLocation={driverPresence.manualLocation}
             onDutyZoneChange={driverPresence.changeDutyZone}
+            onManualLocationSelect={driverPresence.selectManualLocation}
+            onClearManualLocation={driverPresence.clearManualLocation}
             onRegisterVehicle={() => setDriverVehicleDialogOpen(true)}
             onToggleOnline={driverPresence.toggleOnline}
             requestedRide={requestedRide}
@@ -1425,7 +1432,20 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
           {tab === "Safety & SOS" && <SafetyView accountId={account.id} model={model} role={role} serviceArea={from} onSos={triggerSos} onResolve={resolveAlert} />}
         </div>
         {(role === "Passenger" || role === "Driver") && <nav className="ride-bottom-nav" aria-label="Ride app navigation">{nav.map((item) => { const Icon = iconForTab[item]; const label = item === "Overview" ? "Home" : item === "Live zones" ? "Map" : item === "My rides" ? "Rides" : "Safety"; return <button className={tab === item ? "ride-nav-active" : ""} key={item} onClick={() => openTab(item)}><Icon size={18} /><span>{label}</span></button>; })}</nav>}
-        <footer className="footer"><span><span className="footer-leaf"><Leaf size={13} /></span> Moving communities, one clean ride at a time.</span><span><Link aria-label={t("Dashboard home")} href="/" onClick={() => openTab("Overview")}><ProjectLogo className="brand-logo-dashboard-footer" /></Link><i /> v1.0.0</span></footer>
+        <footer className="footer dashboard-footer">
+          <span className="footer-mission">
+            <span aria-hidden="true" className="footer-leaf"><Leaf size={14} /></span>
+            <span>Moving communities, one clean ride at a time.</span>
+          </span>
+          <span className="footer-brand-row">
+            <Link aria-label={t("Dashboard home")} href="/" onClick={() => openTab("Overview")}>
+              <ProjectLogo className="brand-logo-dashboard-footer" />
+            </Link>
+            <span aria-hidden="true" className="footer-divider" />
+            <span className="footer-version">v1.0.0</span>
+            <span className="footer-release">FINAL</span>
+          </span>
+        </footer>
       </main>
       {toast && <div className="toast"><span className="toast-check"><Check size={15} /></span>{toast}<button aria-label="Dismiss notification" onClick={() => setToast("")}><X size={15} /></button></div>}
       {mobileMenu && <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setMobileMenu(false)} />}
@@ -1697,13 +1717,13 @@ function PassengerOverview({
           simulationCommunity={simulationCommunity}
         />
         <div className="map-location-chip"><MapPin size={16} /><span>Pickup location<strong>{pickupSelectionId ? pickupPlace?.name ?? from : "Choose pickup location"}</strong></span></div>
-        <div className="map-vehicle-chip" role="status">
-          <CarFront size={16} />
-          <span>
-            <strong>{availableVehicles.length} {t("real vehicles online")}</strong>
-            {simulatedCarts.length > 0 && <small>{simulatedCarts.length} {t("simulated in community · not bookable")}</small>}
-          </span>
-        </div>
+      </div>
+      <div className="map-vehicle-summary" role="status">
+        <CarFront size={16} />
+        <span>
+          <strong>{availableVehicles.length + simulatedCarts.length} {t("vehicles active in this service area")}</strong>
+          <small>{availableVehicles.length} {t("real online")} · {simulatedCarts.length} {t("simulated · not bookable")}</small>
+        </span>
       </div>
       <div className="ride-map-footer"><div><span className="map-footer-icon"><Zap size={17} /></span><span><strong>{nearestVehicle ? `Nearest online vehicle · ${nearestDistance} away` : "No drivers online in this area"}</strong><small>{nearestVehicle ? "Only drivers assigned to your selected service area can accept this ride." : "Your request will stay queued until a driver in this service area is online."}</small></span></div>{selectedLocation && <a className="map-details-link" href={`https://www.google.com/maps/search/?api=1&query=${selectedLocation.latitude},${selectedLocation.longitude}`} target="_blank" rel="noreferrer">Area details <ArrowRight size={14} /></a>}</div>
       {simulationCommunity && simulatedCarts.length > 0 && simulatedRide && (
@@ -1799,7 +1819,11 @@ function RideJourney({ ride, showPaymentDetails = true }: { ride: Ride; showPaym
   return <div className="ride-journey"><div className="journey-visual"><span className="journey-dot start" /><span className="journey-track" /><span className="journey-dot end" /></div><div className="journey-stops"><div><strong>{ride.from}</strong><span>Pickup point</span></div><div><strong>{ride.to}</strong><span>Drop-off · {money(ride.fare)}{paymentLabel ? ` · ${paymentLabel} simulated` : ""}</span></div></div><div className="journey-status"><StatusPill status={ride.status} /><span>{ride.time}</span></div></div>;
 }
 
-function DriverOverview({ model, locations, activeLocation, assignedVehicle, dutyZoneId, online, availabilityBusy, hasVehicle, onDutyZoneChange, onRegisterVehicle, onToggleOnline, requestedRide, currentRide, onAccept, onStart, onViaStop, onComplete, onSos }: { model: DemoState; locations: ServiceLocation[]; activeLocation?: ServiceLocation; assignedVehicle?: Vehicle; dutyZoneId: string; online: boolean; availabilityBusy: boolean; hasVehicle: boolean; onDutyZoneChange: (zoneId: string) => void; onRegisterVehicle: () => void; onToggleOnline: () => void; requestedRide?: Ride; currentRide?: Ride; onAccept: (id: string) => void; onStart: (id: string) => void; onViaStop: (id: string) => void; onComplete: (id: string) => void; onSos: () => void }) {
+function DriverOverview({ model, locations, activeLocation, assignedVehicle, dutyZoneId, online, availabilityBusy, hasVehicle, manualLocation, onDutyZoneChange, onManualLocationSelect, onClearManualLocation, onRegisterVehicle, onToggleOnline, requestedRide, currentRide, onAccept, onStart, onViaStop, onComplete, onSos }: { model: DemoState; locations: ServiceLocation[]; activeLocation?: ServiceLocation; assignedVehicle?: Vehicle; dutyZoneId: string; online: boolean; availabilityBusy: boolean; hasVehicle: boolean; manualLocation: DriverManualLocation | null; onDutyZoneChange: (zoneId: string) => void; onManualLocationSelect: (location: DriverManualLocation) => void; onClearManualLocation: () => void; onRegisterVehicle: () => void; onToggleOnline: () => void; requestedRide?: Ride; currentRide?: Ride; onAccept: (id: string) => void; onStart: (id: string) => void; onViaStop: (id: string) => void; onComplete: (id: string) => void; onSos: () => void }) {
+  const [manualLocationSelectionEnabled, setManualLocationSelectionEnabled] = useState(false);
+  useEffect(() => {
+    if (online) setManualLocationSelectionEnabled(false);
+  }, [online]);
   const mapRide = currentRide ?? requestedRide;
   const dutyArea = locations.find((location) => location.id === dutyZoneId);
   const mapArea = mapRide?.fromArea ?? dutyArea?.nameEn ?? activeLocation?.nameEn ?? locations[0]?.nameEn;
@@ -1830,7 +1854,7 @@ function DriverOverview({ model, locations, activeLocation, assignedVehicle, dut
     : !dutyArea
       ? "Choose the area where you plan to work before going online."
     : online
-      ? "Your location is shared while online. Pickup-area drivers get priority; other areas are the fallback."
+      ? "Your location is shared while online. Ride requests are limited to drivers assigned to the pickup service area."
       : "Choose your duty area, then go online when you're ready to receive requests.";
 
   return <>
@@ -1887,7 +1911,7 @@ function DriverOverview({ model, locations, activeLocation, assignedVehicle, dut
           <div>
             <span className="section-kicker">RIDE DESK</span>
             <h2>{currentRide ? "Your active trip" : requestedRide ? "A ride request" : "Trip requests"}</h2>
-            <p>{currentRide ? "Follow the trip and update each step." : requestedRide ? "Review the route and fare before accepting." : online ? "Pickup-area drivers are prioritized; other areas are the fallback." : "Choose your duty area and go online to receive requests."}</p>
+            <p>{currentRide ? "Follow the trip and update each step." : requestedRide ? "Review the route and fare before accepting." : online ? "Only drivers assigned to this pickup service area can receive the request." : "Choose your duty area and go online to receive requests."}</p>
           </div>
           <span className={`driver-feed-badge ${online ? "driver-feed-badge-live" : ""}`}><i />{online ? "LIVE" : "OFFLINE"}</span>
         </div>
@@ -1938,7 +1962,7 @@ function DriverOverview({ model, locations, activeLocation, assignedVehicle, dut
             <span className="driver-standby-icon">{online ? <Activity size={21} /> : <Zap size={21} />}</span>
             <div>
               <strong>{online ? "You're ready for your next ride" : hasVehicle ? dutyArea ? "Your next shift starts when you go online" : "Choose a duty area to start your shift" : "Register your own vehicle"}</strong>
-              <p>{online ? "We'll show the pickup, destination and fare as soon as an eligible request is matched." : hasVehicle ? dutyArea ? "Requests from your duty area are prioritized, with other areas as fallback." : "Select the service area where you want to work." : "Add your vehicle details here. No administrator assignment is needed."}</p>
+              <p>{online ? "We'll show the pickup, destination and fare when a request in your duty area is matched." : hasVehicle ? dutyArea ? "Only online drivers assigned to the pickup service area are eligible for its requests." : "Select the service area where you want to work." : "Add your vehicle details here. No administrator assignment is needed."}</p>
               {!hasVehicle && <button className="driver-self-vehicle-button" type="button" disabled={availabilityBusy} onClick={onRegisterVehicle}><Plus size={15} />Register vehicle</button>}
             </div>
             {online && <span className="driver-searching-indicator"><i />Waiting for requests</span>}
@@ -1958,11 +1982,47 @@ function DriverOverview({ model, locations, activeLocation, assignedVehicle, dut
           </button>
         </div>
         <div className="driver-map-slot">
-          <ZoneMap key="driver-map" vehicles={mapVehicles} serviceLocations={locations} pickup={mapArea} destination={mapRide?.toArea} pickupPlace={mapRide?.pickupPlace} dropoffPlace={mapRide?.dropoffPlace} />
+          <ZoneMap
+            key="driver-map"
+            vehicles={mapVehicles}
+            serviceLocations={locations}
+            pickup={mapArea}
+            destination={mapRide?.toArea}
+            pickupPlace={mapRide?.pickupPlace}
+            dropoffPlace={mapRide?.dropoffPlace}
+            manualLocation={manualLocation}
+            manualLocationSelectionEnabled={manualLocationSelectionEnabled && !online}
+            onManualLocationSelected={(location) => {
+              onManualLocationSelect(location);
+              setManualLocationSelectionEnabled(false);
+            }}
+          />
+        </div>
+        <div className="driver-map-manual-actions">
+          <button
+            type="button"
+            className="driver-map-open"
+            onClick={() => setManualLocationSelectionEnabled((selected) => !selected)}
+            disabled={online || availabilityBusy || !dutyArea}
+          >
+            <MapPin size={14} />
+            {manualLocationSelectionEnabled ? "Cancel map selection" : manualLocation ? "Change manual location" : "Choose location on map"}
+          </button>
+          {manualLocation && !online && (
+            <button type="button" className="driver-map-open" onClick={onClearManualLocation} disabled={availabilityBusy}>
+              Use phone GPS
+            </button>
+          )}
         </div>
         <div className="driver-map-caption">
-          <span>{mapRide ? "Pickup and destination points are marked on the map." : "Your selected service area is centered on the map."}</span>
-          <span className={`driver-gps-state ${online ? "driver-gps-state-online" : ""}`}><i />{online ? "GPS active" : "GPS paused"}</span>
+          <span>{manualLocationSelectionEnabled && !online
+            ? "Click a point within 1 km of your duty area. Use it as your location before going online."
+            : manualLocation
+              ? "Manual location selected. Your vehicle will share this point while online."
+              : mapRide
+                ? "Pickup and destination points are marked on the map."
+                : "Your selected service area is centered on the map."}</span>
+          <span className={`driver-gps-state ${online ? "driver-gps-state-online" : ""}`}><i />{online ? manualLocation ? "Manual location active" : "GPS active" : manualLocation ? "Manual pin ready" : "GPS paused"}</span>
         </div>
       </section>
     </div>

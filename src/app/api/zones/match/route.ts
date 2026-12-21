@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { MAX_DRIVER_LOCATION_DISTANCE_METERS } from "@/lib/dhaka-zones";
 import { createSupabaseRequestClient, getBearerToken } from "@/lib/supabase";
 
 type ZoneMatchRequest = {
@@ -6,8 +7,6 @@ type ZoneMatchRequest = {
   longitude?: number;
   manualZoneId?: string;
 };
-
-const MAX_ZONE_DISTANCE_METERS = 1000;
 
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number) {
   const radians = (degrees: number) => degrees * Math.PI / 180;
@@ -33,6 +32,9 @@ export async function POST(request: Request) {
   }
   const hasManualZone = typeof payload.manualZoneId === "string" && payload.manualZoneId.length > 0;
   const hasCoordinates = Number.isFinite(payload.latitude) && Number.isFinite(payload.longitude);
+  if (hasManualZone && (payload.latitude !== undefined || payload.longitude !== undefined)) {
+    return NextResponse.json({ error: "Provide either a service area or coordinates, not both." }, { status: 400 });
+  }
   if (
     (!hasManualZone && !hasCoordinates)
     || (hasCoordinates && (Math.abs(payload.latitude!) > 90 || Math.abs(payload.longitude!) > 180))
@@ -113,8 +115,8 @@ export async function POST(request: Request) {
         distance: haversineMeters(payload.latitude!, payload.longitude!, zone.center_lat!, zone.center_lng!),
       }))
       .sort((left, right) => left.distance - right.distance)[0];
-    if (!nearest || nearest.distance > MAX_ZONE_DISTANCE_METERS) {
-      return NextResponse.json({ error: "GPS is outside mapped zones. Select a zone manually." }, { status: 422 });
+    if (!nearest || nearest.distance > MAX_DRIVER_LOCATION_DISTANCE_METERS) {
+      return NextResponse.json({ error: "Your location is outside the duty area. Choose a point within 1 km of its center." }, { status: 422 });
     }
     zoneId = nearest.id;
     zoneName = nearest.name_en;

@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { AuthEntryModal } from "@/components/auth-entry-modal";
 import { useAuthLocale } from "@/components/auth-locale";
 import { ProjectLogo } from "@/components/project-logo";
 import { PublicAccountMenu } from "@/components/public-account-menu";
+import { MAIN_SITE_URL } from "@/lib/public-subdomains";
 
 type PublicInfoRoute = "how-it-works" | "terms" | "privacy" | "faq" | "developers";
 
@@ -18,7 +18,6 @@ export function PublicInfoShell({
   children: ReactNode;
 }) {
   const { t } = useAuthLocale();
-  const [authModalOpen, setAuthModalOpen] = useState(false);
 
   useEffect(() => {
     const containers = document.querySelectorAll<HTMLElement>(".how-reveal-container");
@@ -59,10 +58,10 @@ export function PublicInfoShell({
     <main className="how-page how-reveal-container">
       <header className="how-header">
         <div className="how-brand-group">
-          <Link aria-label="EVkap home" className="how-brand" href="/#home">
+          <Link aria-label="EVkap home" className="how-brand" href={`${MAIN_SITE_URL}/#home`}>
             <ProjectLogo className="brand-logo-public" priority />
           </Link>
-          <Link className="how-back-home" href="/#home"><ArrowLeft size={15} />{t("Back to home")}</Link>
+          <Link className="how-back-home" href={`${MAIN_SITE_URL}/#home`}><ArrowLeft size={15} />{t("Back to home")}</Link>
         </div>
         <nav aria-label={t("How it works navigation")} className="how-nav">
           <Link aria-current={activePage === "how-it-works" ? "page" : undefined} href="/how-it-works">{t("How it works")}</Link>
@@ -72,12 +71,15 @@ export function PublicInfoShell({
           <Link aria-current={activePage === "developers" ? "page" : undefined} href="/developers">{t("Developers")}</Link>
         </nav>
         <div className="how-header-actions">
-          <PublicAccountMenu onOpenAuth={() => setAuthModalOpen(true)} />
+          <PublicAccountMenu
+            onOpenAuth={() => window.location.assign("/login")}
+            organizationLoginHref={`${MAIN_SITE_URL}/login/organization`}
+          />
         </div>
       </header>
       <div className="public-info-content">{children}</div>
       <footer className="how-footer">
-        <Link aria-label="EVkap home" className="how-footer-brand" href="/#home"><ProjectLogo className="brand-logo-public-footer" /></Link>
+        <Link aria-label="EVkap home" className="how-footer-brand" href={`${MAIN_SITE_URL}/#home`}><ProjectLogo className="brand-logo-public-footer" /></Link>
         <span>{t("EVkap helps organize rides in your area.")}</span>
         <nav aria-label={t("Public information links")}>
           <Link href="/how-it-works">{t("How it works")}</Link>
@@ -85,10 +87,9 @@ export function PublicInfoShell({
           <Link href="/privacy">{t("Privacy")}</Link>
           <Link href="/faq">{t("FAQ")}</Link>
           <Link href="/developers">{t("Developers")}</Link>
-          <Link href="/#home">{t("Back to home")}</Link>
+          <Link href={`${MAIN_SITE_URL}/#home`}>{t("Back to home")}</Link>
         </nav>
       </footer>
-      {authModalOpen && <AuthEntryModal onClose={() => setAuthModalOpen(false)} />}
     </main>
   );
 }

@@ -5,7 +5,13 @@ import Link from "next/link";
 import { ArrowRight, Building2, ChevronDown, Globe2, UserRound } from "lucide-react";
 import { useAuthLocale } from "@/components/auth-locale";
 
-export function PublicAccountMenu({ onOpenAuth }: { onOpenAuth: () => void }) {
+export function PublicAccountMenu({
+  onOpenAuth,
+  organizationLoginHref = "/login/organization",
+}: {
+  onOpenAuth: () => void;
+  organizationLoginHref?: string;
+}) {
   const { language, setLanguage, t } = useAuthLocale();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -48,7 +54,7 @@ export function PublicAccountMenu({ onOpenAuth }: { onOpenAuth: () => void }) {
           <button className="public-menu-row" onClick={() => { setAccountMenuOpen(false); onOpenAuth(); }} type="button">
             <UserRound size={19} /><span>{t("Log in / Sign up")}</span><ArrowRight size={15} />
           </button>
-          <Link className="public-menu-row" href="/login/organization" onClick={() => setAccountMenuOpen(false)}>
+          <Link className="public-menu-row" href={organizationLoginHref} onClick={() => setAccountMenuOpen(false)}>
             <Building2 size={19} /><span>{t("Organization login")}</span><ArrowRight size={15} />
           </Link>
           <button

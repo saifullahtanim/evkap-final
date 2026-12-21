@@ -4,7 +4,12 @@ import { LocateFixed } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useAuthLocale } from "@/components/auth-locale";
 import { GREEN_UNIVERSITY_AREA_NAME } from "@/lib/dhaka-places";
-import { DHAKA_CENTER, distanceBetweenMeters, type ServiceLocation } from "@/lib/dhaka-zones";
+import {
+  DHAKA_CENTER,
+  distanceBetweenMeters,
+  MAX_DRIVER_LOCATION_DISTANCE_METERS,
+  type ServiceLocation,
+} from "@/lib/dhaka-zones";
 import { MAX_RIDE_PLACE_DISTANCE_METERS, type RidePlace, type RidePlaceTarget } from "@/lib/ride-place";
 import type { RoadRouteOption } from "@/lib/road-routes";
 import { loadGoogleMapsApi } from "@/lib/google-maps-loader";
@@ -267,6 +272,9 @@ type DhakaMapProps = {
   roadRoutes?: RoadRouteOption[];
   selectedRoadRouteIndex?: number;
   simulationCommunity?: SimulationCommunity;
+  manualLocation?: { latitude: number; longitude: number } | null;
+  manualLocationSelectionEnabled?: boolean;
+  onManualLocationSelected?: (location: { latitude: number; longitude: number }) => void;
 };
 
 export default function DhakaMap({
@@ -283,6 +291,9 @@ export default function DhakaMap({
   roadRoutes = [],
   selectedRoadRouteIndex = 0,
   simulationCommunity,
+  manualLocation = null,
+  manualLocationSelectionEnabled = false,
+  onManualLocationSelected,
 }: DhakaMapProps) {
   const { t } = useAuthLocale();
   const mapElement = useRef<HTMLDivElement>(null);
@@ -642,10 +653,13 @@ export default function DhakaMap({
   useEffect(() => {
     if (!mapsApi || !map.current) return;
     currentLocationMarker.current?.setMap(null);
-    currentLocationMarker.current = currentLocation
+    const markerLocation = manualLocation
+      ? { lat: manualLocation.latitude, lng: manualLocation.longitude }
+      : currentLocation;
+    currentLocationMarker.current = markerLocation
       ? new mapsApi.Marker({
         map: map.current,
-        position: currentLocation,
+        position: markerLocation,
         title: "Your current location",
         label: "You",
         icon: {
@@ -662,7 +676,49 @@ export default function DhakaMap({
       currentLocationMarker.current?.setMap(null);
       currentLocationMarker.current = null;
     };
-  }, [currentLocation, mapsApi]);
+  }, [currentLocation, manualLocation, mapsApi]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (
+      !mapsApi
+      || !instance
+      || !manualLocationSelectionEnabled
+      || !selectedLocation
+      || !onManualLocationSelected
+    ) return;
+
+    const listener = instance.addListener("click", (event) => {
+      const latitude = event.latLng?.lat();
+      const longitude = event.latLng?.lng();
+      if (latitude === undefined || longitude === undefined) return;
+
+      if (
+        distanceBetweenMeters(
+          selectedLocation.latitude,
+          selectedLocation.longitude,
+          latitude,
+          longitude,
+        ) > MAX_DRIVER_LOCATION_DISTANCE_METERS
+      ) {
+        setLocationError(`Choose a point within 1 km of ${selectedLocation.nameEn}.`);
+        return;
+      }
+
+      const location = { latitude, longitude };
+      setLocationError("");
+      setSelectedPlace(null);
+      onManualLocationSelected(location);
+      instance.setCenter({ lat: latitude, lng: longitude });
+      instance.moveCamera({
+        zoom: 17,
+        tilt: is3dView ? 45 : 0,
+        heading: is3dView ? 24 : 0,
+      });
+    });
+
+    return () => listener.remove();
+  }, [is3dView, manualLocationSelectionEnabled, mapsApi, onManualLocationSelected, selectedLocation]);
 
   useEffect(() => {
     setSelectedPlace(null);
@@ -789,6 +845,11 @@ export default function DhakaMap({
           {mapSelectionTarget && selectionArea && (
             <div className="map-selection-hint" role="status">
               Click the map to set your {mapSelectionTarget} within {selectionArea.nameEn}
+            </div>
+          )}
+          {manualLocationSelectionEnabled && selectedLocation && (
+            <div className="map-selection-hint" role="status">
+              Click inside {selectedLocation.nameEn} to set your driver location
             </div>
           )}
           <div className="google-map-controls">

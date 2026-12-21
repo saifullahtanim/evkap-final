@@ -49,7 +49,7 @@ export const AuthCaptcha = forwardRef<TurnstileInstance, AuthCaptchaProps>(funct
         </>
       ) : (
         <p className="auth-captcha-status is-error" role="alert">
-          {t("CAPTCHA is not configured. Add the Turnstile site key to .env.local.")}
+          {t("CAPTCHA is not configured. Set NEXT_PUBLIC_TURNSTILE_SITE_KEY in your hosting environment and redeploy.")}
         </p>
       )}
     </div>

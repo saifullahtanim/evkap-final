@@ -9,6 +9,7 @@ export type ServiceLocation = {
 
 export const DHAKA_SERVICE_AREA_NAME = "Dhaka City Service Area";
 export const DHAKA_CENTER: [number, number] = [23.775, 90.411];
+export const MAX_DRIVER_LOCATION_DISTANCE_METERS = 1_000;
 
 export const INITIAL_DHAKA_LOCATIONS: ServiceLocation[] = [
   { id: "bashundhara", societyId: "10000000-0000-4000-8000-000000000001", nameEn: "Bashundhara R/A", nameBn: "বসুন্ধরা আবাসিক এলাকা", latitude: 23.8189265, longitude: 90.4368229 },
