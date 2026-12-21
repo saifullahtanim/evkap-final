@@ -18,7 +18,7 @@ export async function GET(request: Request) {
     admin = createSupabaseAdminClient();
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Super Admin overview is not configured." },
+      { error: error instanceof Error ? error.message : "Organization overview is not configured." },
       { status: 503 },
     );
   }
@@ -34,7 +34,7 @@ export async function GET(request: Request) {
     .eq("id", authData.user.id)
     .maybeSingle();
   if (actorError || !actor?.is_active || actor.role !== "SUPER_ADMIN") {
-    return NextResponse.json({ error: "An active Super Admin profile is required." }, { status: 403 });
+    return NextResponse.json({ error: "An active Organization profile is required." }, { status: 403 });
   }
 
   const searchParams = new URL(request.url).searchParams;
@@ -99,7 +99,7 @@ export async function GET(request: Request) {
     membersResult.error,
   ].find(Boolean);
   if (failedQuery) {
-    console.error("Could not load Super Admin network overview.", failedQuery);
+    console.error("Could not load Organization network overview.", failedQuery);
     return NextResponse.json({ error: "Network account information could not be loaded." }, { status: 503 });
   }
 
@@ -108,7 +108,7 @@ export async function GET(request: Request) {
     ? await admin.from("societies").select("id, name").in("id", societyIds)
     : { data: [], error: null };
   if (societiesError) {
-    console.error("Could not load communities for the Super Admin directory.", societiesError);
+    console.error("Could not load communities for the Organization directory.", societiesError);
     return NextResponse.json({ error: "Community names could not be loaded." }, { status: 503 });
   }
   const societyNames = new Map((societies ?? []).map((society) => [society.id, society.name]));

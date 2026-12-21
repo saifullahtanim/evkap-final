@@ -12,7 +12,7 @@ test("maps each workspace subdomain to its role and auth routes", () => {
   const cases = [
     ["passenger.evkap.live", "PASSENGER", "/login/passenger", "/register/passenger"],
     ["driver.evkap.live", "DRIVER", "/login/driver", "/register/driver"],
-    ["cadmin.evkap.live", "COMMUNITY_ADMIN", "/login/community-admin", "/register/community-admin"],
+    ["cadmin.evkap.live", "COMMUNITY_ADMIN", "/login/cadmin", "/register/community-admin"],
     ["organization.evkap.live", "SUPER_ADMIN", "/login/organization", "/register/organization"],
   ] as const;
 
@@ -39,4 +39,6 @@ test("normalizes hostnames and leaves unrelated routes untouched", () => {
   assert.equal(workspaceDomainForHostname("evkap.live"), null);
   assert.equal(workspaceDomainForHostname("www.evkap.live"), null);
   assert.equal(workspaceForAuthPath("/login/super-admin")?.role, "SUPER_ADMIN");
+  assert.equal(workspaceForAuthPath("/login/community-admin")?.role, "COMMUNITY_ADMIN");
+  assert.equal(workspaceForAuthPath("/login/cadmin")?.role, "COMMUNITY_ADMIN");
 });

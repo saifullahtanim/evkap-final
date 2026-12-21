@@ -7,6 +7,7 @@ import {
   isAccountsHostname,
   isExploreAuthPath,
   isExploreHostname,
+  isLocalDevelopmentHostname,
   isMainSiteHostname,
   MAIN_SITE_HOSTNAME,
   shouldRedirectPublicInfo,
@@ -14,6 +15,7 @@ import {
 import { getSupabasePublicConfig } from "@/lib/supabase-config";
 import { getSupabaseCookieOptions } from "@/lib/supabase-cookie-options";
 import { mainSiteHref } from "@/lib/auth-routing";
+import { dashboardTabForPath } from "@/lib/dashboard-routes";
 import {
   workspaceAuthPath,
   workspaceDomainForHostname,
@@ -53,6 +55,17 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(exploreInfoUrl);
   }
 
+  if (
+    isAccountsHostname(hostname)
+    && (pathname === "/login" || pathname === "/register" || pathname === "/signup")
+    && request.nextUrl.searchParams.get("role") === "SUPER_ADMIN"
+  ) {
+    const organizationUrl = request.nextUrl.clone();
+    organizationUrl.pathname = pathname === "/login" ? "/login/organization" : "/register/organization";
+    organizationUrl.searchParams.delete("role");
+    return NextResponse.redirect(organizationUrl);
+  }
+
   if (isAccountsHostname(hostname) && pathname === "/signup") {
     const signupUrl = request.nextUrl.clone();
     signupUrl.pathname = "/register";
@@ -72,10 +85,23 @@ export async function middleware(request: NextRequest) {
     portalUrl.protocol = "https:";
     portalUrl.hostname = ACCOUNTS_HOSTNAME;
     portalUrl.port = "";
-    if (pathname.startsWith("/register") || pathname.startsWith("/signup")) portalUrl.pathname = "/signup";
+    const organizationRoleRequested = request.nextUrl.searchParams.get("role") === "SUPER_ADMIN";
+    const organizationLoginRequested = pathname.startsWith("/login") && organizationRoleRequested;
+    const organizationRegistrationRequested = (pathname.startsWith("/register") || pathname.startsWith("/signup"))
+      && (organizationRoleRequested || authWorkspace?.role === "SUPER_ADMIN");
+    if (organizationLoginRequested) {
+      portalUrl.pathname = "/login/organization";
+      portalUrl.searchParams.delete("role");
+    } else if (organizationRegistrationRequested) {
+      portalUrl.pathname = "/register/organization";
+      portalUrl.searchParams.delete("role");
+    } else if (pathname.startsWith("/register") || pathname.startsWith("/signup")) portalUrl.pathname = "/signup";
     else if (pathname.startsWith("/auth/")) portalUrl.pathname = pathname;
+    else if (authWorkspace) portalUrl.pathname = authWorkspace.loginPath;
     else portalUrl.pathname = "/login";
-    if (authWorkspace) portalUrl.searchParams.set("role", authWorkspace.role);
+    if (authWorkspace && authWorkspace.role !== "SUPER_ADMIN" && pathname.startsWith("/register")) {
+      portalUrl.searchParams.set("role", authWorkspace.role);
+    }
     return NextResponse.redirect(portalUrl);
   }
 
@@ -87,9 +113,25 @@ export async function middleware(request: NextRequest) {
     return NextResponse.rewrite(rewriteUrl);
   }
 
+  if (workspace && pathname === "/") {
+    const homeUrl = request.nextUrl.clone();
+    homeUrl.pathname = "/home";
+    return NextResponse.redirect(homeUrl);
+  }
+
+  if ((workspace || isLocalDevelopmentHostname(hostname)) && dashboardTabForPath(pathname)) {
+    const dashboardUrl = request.nextUrl.clone();
+    dashboardUrl.pathname = "/";
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set("x-evkap-hostname", hostname);
+    requestHeaders.set("x-evkap-dashboard-path", pathname);
+    return NextResponse.rewrite(dashboardUrl, { request: { headers: requestHeaders } });
+  }
+
   if (pathname === "/") {
     const requestHeaders = new Headers(request.headers);
     requestHeaders.set("x-evkap-hostname", hostname);
+    requestHeaders.delete("x-evkap-dashboard-path");
     return NextResponse.next({ request: { headers: requestHeaders } });
   }
 

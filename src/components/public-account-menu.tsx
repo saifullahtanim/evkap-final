@@ -8,7 +8,7 @@ import { authPortalHref } from "@/lib/auth-routing";
 
 export function PublicAccountMenu({
   onOpenAuth,
-  organizationLoginHref = authPortalHref("/login?role=SUPER_ADMIN"),
+  organizationLoginHref = authPortalHref("/login/organization"),
 }: {
   onOpenAuth: () => void;
   organizationLoginHref?: string;

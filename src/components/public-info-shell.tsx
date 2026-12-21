@@ -73,7 +73,7 @@ export function PublicInfoShell({
         <div className="how-header-actions">
           <PublicAccountMenu
             onOpenAuth={() => window.location.assign(authPortalHref("/login"))}
-            organizationLoginHref={authPortalHref("/login?role=SUPER_ADMIN")}
+            organizationLoginHref={authPortalHref("/login/organization")}
           />
         </div>
       </header>

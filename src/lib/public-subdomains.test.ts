@@ -6,6 +6,7 @@ import {
   isAccountsAuthPath,
   isAccountsHostname,
   isEvkapHostname,
+  isLocalDevelopmentHostname,
   isMainSiteHostname,
   isExploreAuthPath,
   isExploreHostname,
@@ -19,6 +20,9 @@ test("recognizes the explore host and redirects public information pages there",
   assert.equal(isMainSiteHostname("explore.evkap.live"), false);
   assert.equal(isAccountsHostname(`${ACCOUNTS_HOSTNAME}:443`), true);
   assert.equal(isAccountsHostname("passenger.evkap.live"), false);
+  assert.equal(isLocalDevelopmentHostname("localhost:3000"), true);
+  assert.equal(isLocalDevelopmentHostname("127.0.0.1:3000"), true);
+  assert.equal(isLocalDevelopmentHostname("evkap.live"), false);
   assert.equal(isAccountsAuthPath("/login"), true);
   assert.equal(isAccountsAuthPath("/signup"), true);
   assert.equal(isAccountsAuthPath("/auth/callback"), true);

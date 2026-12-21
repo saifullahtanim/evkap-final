@@ -34,3 +34,7 @@ In Supabase Dashboard, open **Authentication → URL Configuration**:
 Google/Facebook provider callback URLs remain the Supabase project's `https://<project-ref>.supabase.co/auth/v1/callback`; do not replace them with the EVkap URL.
 
 If the API is hosted separately, include `https://accounts.evkap.live` in its `FRONTEND_ORIGINS` environment variable along with the other EVkap hosts.
+
+### Workspace section URLs
+
+Each role workspace keeps its selected dashboard section in the URL. Passenger and Driver workspaces use `/home`, `/map`, `/rides`, and `/safety`. Community Admin and Organization workspaces use `/home`, `/rides`, `/locations`, `/access-requests`, `/fleet`, `/routes`, and `/safety`. Opening a workspace root redirects to `/home`; refreshing a section URL restores that section.

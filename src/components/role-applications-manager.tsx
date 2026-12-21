@@ -18,7 +18,7 @@ type ApplicationsResponse = { applications?: RoleApplication[]; error?: string }
 const roleLabels: Record<RoleApplication["requested_role"], string> = {
   DRIVER: "Driver",
   COMMUNITY_ADMIN: "Community Admin",
-  SUPER_ADMIN: "Super Admin",
+  SUPER_ADMIN: "Organization",
 };
 
 export function RoleApplicationsManager() {

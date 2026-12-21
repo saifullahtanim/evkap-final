@@ -152,6 +152,6 @@ erDiagram
 | Passenger | `PASSENGER` | `/login/passenger` | Ride booking, trip history, schedules and safety |
 | Driver | `DRIVER` | `/login/driver` | Shift status, dispatch and trip controls |
 | Community Admin | `COMMUNITY_ADMIN` | `/login/community-admin` | Community fleet, route governance and safety |
-| Super Admin | `SUPER_ADMIN` | `/login/super-admin` | Network and tenant administration |
+| Organization | `SUPER_ADMIN` | `/login/organization` | Network and tenant administration |
 
 Each login path checks the signed-in user's active profile role before entering the dashboard. Selecting a different login path does not change or grant a role.

@@ -35,11 +35,17 @@ function accountRoleFor(value: unknown): AccountRole | null {
   return null;
 }
 
+const accountLoginPaths: Record<AccountRole, string> = {
+  PASSENGER: "/login/passenger",
+  DRIVER: "/login/driver",
+  COMMUNITY_ADMIN: "/login/cadmin",
+  SUPER_ADMIN: "/login/organization",
+};
+
 const accountRoles = [
   { role: "PASSENGER", title: "Passenger", Icon: UserRound },
   { role: "DRIVER", title: "Driver", Icon: CarFront },
   { role: "COMMUNITY_ADMIN", title: "Community Admin", Icon: Building2 },
-  { role: "SUPER_ADMIN", title: "Organization", Icon: Building2 },
 ] satisfies { role: AccountRole; title: string; Icon: typeof UserRound }[];
 
 export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
@@ -85,16 +91,16 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
   }
 
   function selectAccountRole(accountRole: AccountRole) {
+    const loginPath = accountLoginPaths[accountRole];
     if (isMainSiteHostname(window.location.hostname)) {
-      const loginUrl = new URL(authPortalHref("/login"), window.location.origin);
-      loginUrl.searchParams.set("role", accountRole);
-      window.location.assign(loginUrl.toString());
+      window.location.assign(authPortalHref(loginPath));
       return;
     }
 
     setSelectedRole(accountRole);
     setFeedback("");
     setWorkspaceMismatchRole(null);
+    router.push(loginPath);
   }
 
   useEffect(() => {
@@ -549,7 +555,10 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
           {!isResettingPassword && (
             <div className="auth-switch">
               {role === "SUPER_ADMIN"
-                ? <span>{t("Need an organization account?")} <Link href={authPortalHref("/signup?role=SUPER_ADMIN")}>{t("Sign up")}</Link></span>
+                ? <>
+                    <span>{t("Need an organization account?")} <Link href={authPortalHref("/register/organization")}>{t("Sign up")}</Link></span>
+                    <Link href={authPortalHref("/login")}>{t("Change account type")}</Link>
+                  </>
                 : role
                 ? <>
                     <span>{t("Don't have an account?")} <Link href={authPortalHref(`/signup?role=${role}`)}>{t("Sign up")}</Link></span>

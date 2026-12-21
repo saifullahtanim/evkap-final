@@ -458,7 +458,7 @@ export function RegistrationForm({ role: fixedRole }: { role?: AccountRole }) {
                   <p>{approvalRequired
                     ? t("An administrator must approve this workspace request before it becomes active.")
                     : t("Your account has been created.")}</p>
-                  <Link className="auth-submit registration-link-button" href={authPortalHref(`/login?role=${selectedRole}`)}>
+                  <Link className="auth-submit registration-link-button" href={authPortalHref(selectedRole === "SUPER_ADMIN" ? "/login/organization" : `/login?role=${selectedRole}`)}>
                     {t("Sign in")} <ArrowRight size={16} />
                   </Link>
                 </div>
@@ -549,7 +549,7 @@ export function RegistrationForm({ role: fixedRole }: { role?: AccountRole }) {
               )}
               {step !== "complete" && (
                 <div className="auth-switch">
-                  <span>{t("Already have an account?")} <Link href={authPortalHref(`/login?role=${selectedRole}`)}>{t("Log in")}</Link></span>
+                  <span>{t("Already have an account?")} <Link href={authPortalHref(selectedRole === "SUPER_ADMIN" ? "/login/organization" : `/login?role=${selectedRole}`)}>{t("Log in")}</Link></span>
                 </div>
               )}
             </>

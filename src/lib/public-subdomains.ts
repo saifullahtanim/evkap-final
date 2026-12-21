@@ -32,6 +32,11 @@ export function isAccountsHostname(hostname: string) {
   return normalizeHostname(hostname) === ACCOUNTS_HOSTNAME;
 }
 
+export function isLocalDevelopmentHostname(hostname: string) {
+  const normalizedHostname = normalizeHostname(hostname);
+  return normalizedHostname === "localhost" || normalizedHostname === "127.0.0.1";
+}
+
 export function isAccountsAuthPath(pathname: string) {
   return pathname === "/login" || pathname.startsWith("/login/")
     || pathname === "/register" || pathname.startsWith("/register/")

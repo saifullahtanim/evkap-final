@@ -96,7 +96,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "An active EVkap profile is required." }, { status: 403 });
   }
   if (profile.role !== "PASSENGER" && profile.role !== "SUPER_ADMIN") {
-    return NextResponse.json({ error: "Fleet simulation is available to passengers and Super Admins only." }, { status: 403 });
+    return NextResponse.json({ error: "Fleet simulation is available to passengers and Organization accounts only." }, { status: 403 });
   }
 
   const societiesQuery = admin

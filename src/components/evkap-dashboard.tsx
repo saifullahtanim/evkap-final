@@ -58,6 +58,12 @@ import {
 import { DHAKA_RIDE_PLACES, getDhakaRidePlace } from "@/lib/dhaka-places";
 import { MAX_RIDE_PLACE_DISTANCE_METERS, type RidePlace, type RidePlaceTarget } from "@/lib/ride-place";
 import {
+  dashboardPathForTab,
+  dashboardTabForPath,
+  dashboardTabsByRole,
+  type DashboardTab,
+} from "@/lib/dashboard-routes";
+import {
   estimateSameAreaFare,
   fetchRoadRoutes,
   formatRoadDistance,
@@ -70,15 +76,7 @@ import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 const ZoneMap = dynamic(() => import("./dhaka-map"), { ssr: false });
 
 type Role = "Passenger" | "Driver" | "Community admin" | "Super admin";
-type Tab =
-  | "Overview"
-  | "Live zones"
-  | "My rides"
-  | "Fleet"
-  | "Routes & fares"
-  | "Safety & SOS"
-  | "Locations"
-  | "Access requests";
+type Tab = DashboardTab;
 type RideStatus = "Requested" | "Accepted" | "In progress" | "Completed" | "Cancelled";
 type DemoPaymentMethod = "BKASH" | "NAGAD" | "ROCKET" | "CARD";
 type DashboardPayload = {
@@ -310,11 +308,11 @@ const demoPaymentMethods: { id: DemoPaymentMethod; label: string; detail: string
   { id: "CARD", label: "Card", detail: "Debit or credit · demo only" },
 ];
 
-const navByRole: Record<Role, Tab[]> = {
-  Passenger: ["Overview", "Live zones", "My rides", "Safety & SOS"],
-  Driver: ["Overview", "Live zones", "My rides", "Safety & SOS"],
-  "Community admin": ["Overview", "My rides", "Locations", "Access requests", "Fleet", "Routes & fares", "Safety & SOS"],
-  "Super admin": ["Overview", "My rides", "Locations", "Access requests", "Fleet", "Routes & fares", "Safety & SOS"],
+const navByRole: Record<Role, readonly Tab[]> = {
+  Passenger: dashboardTabsByRole.PASSENGER,
+  Driver: dashboardTabsByRole.DRIVER,
+  "Community admin": dashboardTabsByRole.COMMUNITY_ADMIN,
+  "Super admin": dashboardTabsByRole.SUPER_ADMIN,
 };
 
 const iconForTab: Record<Tab, typeof Activity> = {
@@ -358,13 +356,13 @@ function formatDistance(distanceMeters: number) {
     : `${(distanceMeters / 1000).toFixed(1)} km`;
 }
 
-export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
+export function EvkapDashboard({ profile, initialTab = "Overview" }: { profile: AccountProfile; initialTab?: DashboardTab }) {
   const { language, setLanguage, t } = useAuthLocale();
   const { hideWorkspaceLoading } = useBrandTransition();
   const [account, setAccount] = useState(profile);
   const role = roleFromProfile(account.role);
   const driverPresence = useDriverPresence(role === "Driver");
-  const [tab, setTab] = useState<Tab>("Overview");
+  const [tab, setTab] = useState<Tab>(() => navByRole[role].includes(initialTab) ? initialTab : "Overview");
   const [model, setModel] = useState<DemoState>(initialState);
   const [dashboardLoading, setDashboardLoading] = useState(true);
   const [dashboardError, setDashboardError] = useState("");
@@ -410,6 +408,23 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   const welcomeFirstName = account.fullName.trim().split(/\s+/)[0] || t("friend");
   const rideStatusSnapshot = useRef<Map<string, string> | null>(null);
   const automaticLocationCheckAccountId = useRef<string | null>(null);
+
+  const navigateToTab = useCallback((next: Tab) => {
+    if (!navByRole[role].includes(next)) return;
+    setTab(next);
+    const nextPath = dashboardPathForTab(next);
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({ evkapDashboard: true }, "", nextPath);
+    }
+    if (next === "My rides") setUnreadRideUpdates(0);
+    setMobileMenu(false);
+  }, [role]);
+
+  useEffect(() => {
+    if (window.location.pathname === "/") {
+      window.history.replaceState({ evkapDashboard: true }, "", dashboardPathForTab(initialTab));
+    }
+  }, [initialTab]);
 
   useEffect(() => {
     const idleLimitMs = 30 * 1_000;
@@ -978,10 +993,24 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   useEffect(() => {
     const handleNavigation = (event: Event) => {
       const target = (event as CustomEvent<Tab>).detail;
-      if (navByRole[role].includes(target)) setTab(target);
+      if (navByRole[role].includes(target)) navigateToTab(target);
     };
     window.addEventListener("evkap:navigate", handleNavigation);
     return () => window.removeEventListener("evkap:navigate", handleNavigation);
+  }, [navigateToTab, role]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const nextTab = dashboardTabForPath(window.location.pathname)
+        ?? (window.location.pathname === "/" ? "Overview" : null);
+      if (nextTab && navByRole[role].includes(nextTab)) {
+        setTab(nextTab);
+        if (nextTab === "My rides") setUnreadRideUpdates(0);
+        setMobileMenu(false);
+      }
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
   }, [role]);
 
   useEffect(() => {
@@ -1307,11 +1336,7 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   const nav = navByRole[role];
   const shellRole = role.toLowerCase().replaceAll(" ", "-");
   const dashboardRoleLabel = role === "Super admin" ? t("Organization") : t(role);
-  const openTab = (next: Tab) => {
-    setTab(next);
-    if (next === "My rides") setUnreadRideUpdates(0);
-    setMobileMenu(false);
-  };
+  const openTab = navigateToTab;
   const requestedRide = role === "Driver"
     ? model.rides.find((ride) => ride.status === "Requested")
     : model.rides.find((ride) => ride.status === "Requested" && ride.passenger === "You")

@@ -45,7 +45,7 @@ export async function POST(request: Request) {
     .eq("id", authData.user.id)
     .single();
   if (actorError || actor?.role !== "SUPER_ADMIN") {
-    return NextResponse.json({ error: "Only a super administrator can provision communities." }, { status: 403 });
+    return NextResponse.json({ error: "Only an Organization admin can provision communities." }, { status: 403 });
   }
 
   const inviteCode = randomBytes(24).toString("base64url");

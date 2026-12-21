@@ -19,7 +19,7 @@ const workspaceDomains: Record<string, WorkspaceDomain> = {
   },
   "cadmin.evkap.live": {
     role: "COMMUNITY_ADMIN",
-    loginPath: "/login/community-admin",
+    loginPath: "/login/cadmin",
     registrationPath: "/register/community-admin",
   },
   "organization.evkap.live": {
@@ -51,6 +51,7 @@ export function workspaceForRole(role: AccountRole): WorkspaceDomain {
 
 export function workspaceForAuthPath(pathname: string): WorkspaceDomain | null {
   if (pathname === "/login/super-admin") return workspaceForRole("SUPER_ADMIN");
+  if (pathname === "/login/community-admin") return workspaceForRole("COMMUNITY_ADMIN");
   return Object.values(workspaceDomains).find(
     (workspace) => pathname === workspace.loginPath || pathname === workspace.registrationPath,
   ) ?? null;

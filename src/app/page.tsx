@@ -8,6 +8,7 @@ import { getSupabaseServerClient } from "@/lib/supabase-server";
 import { isMainSiteHostname } from "@/lib/public-subdomains";
 import { mainSiteHref } from "@/lib/auth-routing";
 import { workspaceDomainForHostname } from "@/lib/workspace-domains";
+import { dashboardTabForPath, dashboardTabsByRole } from "@/lib/dashboard-routes";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,9 @@ export default async function Home() {
     ?? requestHeaders.get("host")
     ?? "";
   const workspace = workspaceDomainForHostname(hostname);
+  const requestedDashboardPath = requestHeaders.get("x-evkap-dashboard-path");
+  const requestedTab = requestedDashboardPath ? dashboardTabForPath(requestedDashboardPath) : null;
+  const initialTab = requestedTab ?? "Overview";
   const supabaseConfig = getSupabasePublicConfig();
   if (isMainSiteHostname(hostname)) return <PublicHome />;
   const loginPath = workspace?.loginPath ?? "/login";
@@ -60,9 +64,13 @@ export default async function Home() {
   if (workspace && profile.role !== workspace.role) {
     redirect(mainSiteHref("/"));
   }
+  if (requestedTab && !dashboardTabsByRole[profile.role].includes(requestedTab)) {
+    redirect("/home");
+  }
 
   return (
     <EvkapDashboard
+      initialTab={initialTab}
       profile={{
         id: profile.id,
         fullName: profile.full_name,
