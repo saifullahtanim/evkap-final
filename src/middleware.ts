@@ -4,11 +4,17 @@ import {
   EXPLORE_HOSTNAME,
   isExploreAuthPath,
   isExploreHostname,
+  isMainSiteHostname,
   MAIN_SITE_HOSTNAME,
   shouldRedirectPublicInfo,
 } from "@/lib/public-subdomains";
 import { getSupabasePublicConfig } from "@/lib/supabase-config";
-import { workspaceAuthPath, workspaceDomainForHostname } from "@/lib/workspace-domains";
+import {
+  workspaceAuthPath,
+  workspaceDomainForHostname,
+  workspaceForAuthPath,
+  workspaceHostnameForRole,
+} from "@/lib/workspace-domains";
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -34,6 +40,18 @@ export async function middleware(request: NextRequest) {
     exploreInfoUrl.hostname = EXPLORE_HOSTNAME;
     exploreInfoUrl.port = "";
     return NextResponse.redirect(exploreInfoUrl);
+  }
+
+  const authWorkspace = workspaceForAuthPath(pathname);
+  if (isMainSiteHostname(hostname) && authWorkspace) {
+    const workspaceLoginUrl = request.nextUrl.clone();
+    workspaceLoginUrl.protocol = "https:";
+    workspaceLoginUrl.hostname = workspaceHostnameForRole(authWorkspace.role);
+    workspaceLoginUrl.port = "";
+    workspaceLoginUrl.pathname = pathname.startsWith("/register")
+      ? authWorkspace.registrationPath
+      : authWorkspace.loginPath;
+    return NextResponse.redirect(workspaceLoginUrl);
   }
 
   const workspace = workspaceDomainForHostname(hostname);

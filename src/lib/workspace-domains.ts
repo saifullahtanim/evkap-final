@@ -45,6 +45,17 @@ export function workspaceHostnameForRole(role: AccountRole): string {
   return workspaceHostnamesByRole[role];
 }
 
+export function workspaceForRole(role: AccountRole): WorkspaceDomain {
+  return workspaceDomains[workspaceHostnameForRole(role)];
+}
+
+export function workspaceForAuthPath(pathname: string): WorkspaceDomain | null {
+  if (pathname === "/login/super-admin") return workspaceForRole("SUPER_ADMIN");
+  return Object.values(workspaceDomains).find(
+    (workspace) => pathname === workspace.loginPath || pathname === workspace.registrationPath,
+  ) ?? null;
+}
+
 export function workspaceAuthPath(pathname: string, workspace: WorkspaceDomain): string | null {
   if (pathname === workspace.loginPath || pathname === workspace.registrationPath) return null;
   if (pathname === "/login" || pathname.startsWith("/login/")) return workspace.loginPath;

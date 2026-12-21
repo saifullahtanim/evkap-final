@@ -21,6 +21,11 @@ function normalizeHostname(hostname: string) {
   return hostname.trim().toLowerCase().replace(/:\d+$/, "");
 }
 
+export function isMainSiteHostname(hostname: string) {
+  const normalizedHostname = normalizeHostname(hostname);
+  return normalizedHostname === MAIN_SITE_HOSTNAME || normalizedHostname === `www.${MAIN_SITE_HOSTNAME}`;
+}
+
 export function isExploreHostname(hostname: string) {
   return normalizeHostname(hostname) === EXPLORE_HOSTNAME;
 }
@@ -32,8 +37,7 @@ export function isExploreAuthPath(pathname: string) {
 
 export function shouldRedirectPublicInfo(hostname: string, pathname: string) {
   const normalizedHostname = normalizeHostname(hostname);
-  const isApplicationHostname = normalizedHostname === MAIN_SITE_HOSTNAME
-    || normalizedHostname === `www.${MAIN_SITE_HOSTNAME}`
+  const isApplicationHostname = isMainSiteHostname(normalizedHostname)
     || workspaceDomainForHostname(normalizedHostname) !== null;
 
   return isApplicationHostname && !isExploreHostname(normalizedHostname) && publicInfoPaths.has(pathname);

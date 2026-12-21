@@ -8,6 +8,8 @@ import { startSocialAuth, type SocialProvider } from "@/lib/social-auth";
 import { isSupabaseBrowserConfigured } from "@/lib/supabase-browser";
 import type { AccountRole } from "@/lib/account";
 import { ProjectLogo } from "@/components/project-logo";
+import { isMainSiteHostname } from "@/lib/public-subdomains";
+import { workspaceForRole, workspaceHostnameForRole } from "@/lib/workspace-domains";
 
 const accountTypes = [
   { role: "PASSENGER", title: "Passenger", Icon: UserRound },
@@ -36,6 +38,14 @@ export function AuthEntryModal({ onClose }: AuthEntryModalProps) {
     if (!provider) return;
     setIsConnecting(true);
     setErrorMessage("");
+    if (isMainSiteHostname(window.location.hostname)) {
+      const workspace = workspaceForRole(role);
+      const loginUrl = new URL(workspace.loginPath, `https://${workspaceHostnameForRole(role)}`);
+      loginUrl.searchParams.set("socialProvider", provider);
+      window.location.assign(loginUrl.toString());
+      return;
+    }
+
     try {
       const { error } = await startSocialAuth(provider, role, "login", window.location.origin);
       if (error) {

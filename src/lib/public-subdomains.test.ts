@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   EXPLORE_HOSTNAME,
+  isMainSiteHostname,
   isExploreAuthPath,
   isExploreHostname,
   shouldRedirectPublicInfo,
@@ -9,6 +10,9 @@ import {
 
 test("recognizes the explore host and redirects public information pages there", () => {
   assert.equal(isExploreHostname(` ${EXPLORE_HOSTNAME.toUpperCase()}:443 `), true);
+  assert.equal(isMainSiteHostname("evkap.live"), true);
+  assert.equal(isMainSiteHostname("www.evkap.live"), true);
+  assert.equal(isMainSiteHostname("explore.evkap.live"), false);
   for (const pathname of ["/how-it-works", "/faq", "/terms", "/privacy", "/developers"]) {
     assert.equal(shouldRedirectPublicInfo("evkap.live", pathname), true);
   }

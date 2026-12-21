@@ -15,6 +15,8 @@ import { getSupabaseBrowserClient, isSupabaseBrowserConfigured } from "@/lib/sup
 import { isPasswordValid } from "@/lib/password-policy";
 import type { AccountRole } from "@/lib/account";
 import { SocialAuthButtons } from "@/components/social-auth-buttons";
+import { isMainSiteHostname } from "@/lib/public-subdomains";
+import { workspaceForRole, workspaceHostnameForRole } from "@/lib/workspace-domains";
 
 type RegistrationRole = AccountRole;
 type PublicRegistrationRole = Exclude<RegistrationRole, "SUPER_ADMIN">;
@@ -70,6 +72,16 @@ export function RegistrationForm({ role: fixedRole }: { role?: AccountRole }) {
   const [verificationNotice, setVerificationNotice] = useState("");
   const [showResendCaptcha, setShowResendCaptcha] = useState(false);
   const socialRegistrationStarted = useRef(false);
+
+  function selectRegistrationRole(accountRole: RegistrationRole) {
+    if (!fixedRole && isMainSiteHostname(window.location.hostname)) {
+      const workspace = workspaceForRole(accountRole);
+      window.location.assign(`https://${workspaceHostnameForRole(accountRole)}${workspace.registrationPath}`);
+      return;
+    }
+
+    setSelectedRole(accountRole);
+  }
 
   function resetCaptcha() {
     setCaptchaToken("");
@@ -389,7 +401,7 @@ export function RegistrationForm({ role: fixedRole }: { role?: AccountRole }) {
                   <button
                     className="registration-role-option"
                     key={accountRole}
-                    onClick={() => setSelectedRole(accountRole)}
+                    onClick={() => selectRegistrationRole(accountRole)}
                     type="button"
                   >
                     <span className="registration-role-icon"><Icon size={18} /></span>

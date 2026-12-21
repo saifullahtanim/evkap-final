@@ -10,7 +10,9 @@ import { AuthCaptcha } from "@/components/auth-captcha";
 import { getSupabaseBrowserClient, isSupabaseBrowserConfigured } from "@/lib/supabase-browser";
 import { AuthHeader } from "@/components/auth-header";
 import { useAuthLocale } from "@/components/auth-locale";
-import { workspaceHostnameForRole } from "@/lib/workspace-domains";
+import { isMainSiteHostname } from "@/lib/public-subdomains";
+import { startSocialAuth, type SocialProvider } from "@/lib/social-auth";
+import { workspaceForRole, workspaceHostnameForRole } from "@/lib/workspace-domains";
 import { useBrandTransition } from "@/components/brand-transition";
 import { ProjectLogo } from "@/components/project-logo";
 import { OrganizationPasskeyInput, useOrganizationPasskeyValidation } from "@/components/organization-passkey-input";
@@ -55,6 +57,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
   const [captchaFeedback, setCaptchaFeedback] = useState("");
   const captchaSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ?? "";
   const captchaRef = useRef<TurnstileInstance>(null);
+  const socialLoginStarted = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResettingPassword, setIsResettingPassword] = useState(false);
   const [resetSent, setResetSent] = useState(false);
@@ -79,6 +82,18 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
     resetCaptcha();
   }
 
+  function selectAccountRole(accountRole: AccountRole) {
+    if (isMainSiteHostname(window.location.hostname)) {
+      const workspace = workspaceForRole(accountRole);
+      window.location.assign(`https://${workspaceHostnameForRole(accountRole)}${workspace.loginPath}`);
+      return;
+    }
+
+    setSelectedRole(accountRole);
+    setFeedback("");
+    setWorkspaceMismatchRole(null);
+  }
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("workspace") === "mismatch") {
@@ -91,6 +106,31 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
       setFeedback(t("That password reset link is invalid or expired. Request another one."));
     }
   }, [t]);
+
+  useEffect(() => {
+    const providerParameter = new URLSearchParams(window.location.search).get("socialProvider");
+    if (!providerParameter || socialLoginStarted.current) return;
+
+    const provider: SocialProvider | null = providerParameter === "google" || providerParameter === "facebook"
+      ? providerParameter
+      : null;
+    if (!fixedRole || fixedRole === "SUPER_ADMIN" || !provider) {
+      setFeedback(t("Social sign-in could not be completed. Check your provider setup and try again."));
+      return;
+    }
+
+    socialLoginStarted.current = true;
+    void (async () => {
+      try {
+        const result = await startSocialAuth(provider, fixedRole, "login", window.location.origin);
+        if (result.error) {
+          setFeedback(t("Social sign-in could not be started. Check your provider setup and try again."));
+        }
+      } catch {
+        setFeedback(t("Social sign-in could not be started. Check your provider setup and try again."));
+      }
+    })();
+  }, [fixedRole, t]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -358,11 +398,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
                     aria-pressed={selectedRole === accountRole}
                     className={selectedRole === accountRole ? "auth-role-option is-selected" : "auth-role-option"}
                     key={accountRole}
-                    onClick={() => {
-                      setSelectedRole(accountRole);
-                      setFeedback("");
-                      setWorkspaceMismatchRole(null);
-                    }}
+                    onClick={() => selectAccountRole(accountRole)}
                     type="button"
                   >
                     <Icon size={18} />
