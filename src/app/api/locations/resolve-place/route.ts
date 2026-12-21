@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { getDhakaRidePlace } from "@/lib/dhaka-places";
-import {
-  DHAKA_SERVICE_AREA_NAME,
-  distanceBetweenMeters,
-} from "@/lib/dhaka-zones";
+import { distanceBetweenMeters } from "@/lib/dhaka-zones";
 import { MAX_RIDE_PLACE_DISTANCE_METERS } from "@/lib/ride-place";
-import { createSupabaseAdminClient } from "@/lib/supabase";
+import {
+  createSupabaseAdminClient,
+  createSupabaseRequestClient,
+  getBearerToken,
+} from "@/lib/supabase";
 
 type NominatimPlace = {
   display_name?: string;
@@ -72,6 +73,8 @@ function hasMatchingPlaceContext(
     ? ["bashundhara"]
     : place.areaName === "Niketan"
       ? ["niketan"]
+      : place.areaName === "Green University of Bangladesh"
+        ? ["green university", "purbachal american city", "kanchan"]
       : ["dhaka university", "university of dhaka"];
   const hasAreaContext = areaTerms.some((term) => resultText.includes(term));
 
@@ -99,6 +102,11 @@ function hasMatchingPlaceContext(
 }
 
 export async function POST(request: Request) {
+  const accessToken = getBearerToken(request);
+  if (!accessToken) {
+    return NextResponse.json({ error: "Authentication is required." }, { status: 401 });
+  }
+
   let payload: { placeId?: string };
   try {
     payload = await request.json() as { placeId?: string };
@@ -108,7 +116,29 @@ export async function POST(request: Request) {
 
   const place = typeof payload.placeId === "string" ? getDhakaRidePlace(payload.placeId) : null;
   if (!place) {
-    return NextResponse.json({ error: "Choose a location from the approved Dhaka place list." }, { status: 400 });
+    return NextResponse.json({ error: "Choose a location from the approved place list." }, { status: 400 });
+  }
+
+  let supabase;
+  try {
+    supabase = createSupabaseRequestClient(accessToken);
+  } catch (error) {
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Place lookup is not configured." },
+      { status: 503 },
+    );
+  }
+  const { data: authData, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !authData.user) {
+    return NextResponse.json({ error: "Your session is invalid or expired." }, { status: 401 });
+  }
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("society_id, is_active")
+    .eq("id", authData.user.id)
+    .single();
+  if (profileError || !profile?.is_active) {
+    return NextResponse.json({ error: "A verified community profile is required." }, { status: 403 });
   }
 
   let admin;
@@ -118,20 +148,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Place lookup is not configured." }, { status: 503 });
   }
 
-  const { data: society, error: societyError } = await admin
-    .from("societies")
-    .select("id")
-    .eq("name", DHAKA_SERVICE_AREA_NAME)
-    .eq("is_active", true)
-    .maybeSingle();
-  if (societyError || !society) {
-    return NextResponse.json({ error: "Dhaka service areas could not be loaded." }, { status: 503 });
-  }
-
   const { data: area, error: areaError } = await admin
     .from("zones")
     .select("center_lat, center_lng")
-    .eq("society_id", society.id)
+    .eq("society_id", profile.society_id)
     .eq("name_en", place.areaName)
     .eq("zone_type", "AREA")
     .eq("is_active", true)
@@ -139,11 +159,37 @@ export async function POST(request: Request) {
     .not("center_lng", "is", null)
     .maybeSingle();
   if (areaError || !area || area.center_lat == null || area.center_lng == null) {
-    return NextResponse.json({ error: "The selected Dhaka service area is unavailable." }, { status: 503 });
+    return NextResponse.json({ error: "The selected place is not available in your community." }, { status: 404 });
   }
 
   const cached = placeCache.get(place.id);
   if (cached) return NextResponse.json({ place: cached });
+
+  if (place.latitude !== undefined && place.longitude !== undefined) {
+    const distanceMeters = distanceBetweenMeters(
+      place.latitude,
+      place.longitude,
+      area.center_lat,
+      area.center_lng,
+    );
+    if (distanceMeters > MAX_RIDE_PLACE_DISTANCE_METERS) {
+      return NextResponse.json(
+        { error: `${place.label} is outside ${place.areaName}.` },
+        { status: 404 },
+      );
+    }
+
+    const resolvedPlace: ResolvedPlace = {
+      catalogId: place.id,
+      areaName: place.areaName,
+      name: place.label,
+      displayName: `${place.label}, ${place.areaName}`,
+      latitude: place.latitude,
+      longitude: place.longitude,
+    };
+    placeCache.set(place.id, resolvedPlace);
+    return NextResponse.json({ place: resolvedPlace });
+  }
 
   const viewbox = [
     area.center_lng - 0.04,

@@ -3,54 +3,27 @@
 import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowRight, ChevronDown, Globe2, UserRound } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { AuthEntryModal } from "@/components/auth-entry-modal";
 import { useAuthLocale } from "@/components/auth-locale";
 import { ProjectLogo } from "@/components/project-logo";
+import { PublicAccountMenu } from "@/components/public-account-menu";
 
 export function PublicHome() {
   return <PublicHomeContent />;
 }
 
 function PublicHomeContent() {
-  const { language, setLanguage, t } = useAuthLocale();
-  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const { t } = useAuthLocale();
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
   return (
-    <main className="public-landing">
+    <main className="public-landing" id="home">
       <header className="public-landing-header">
-        <Link aria-label="EVkap home" className="public-landing-brand" href="/">
+        <Link aria-label="EVkap home" className="public-landing-brand" href="/#home">
           <ProjectLogo className="brand-logo-public" priority />
         </Link>
-        <div className="public-account-wrap">
-          <button
-            aria-expanded={accountMenuOpen}
-            aria-controls="public-account-menu"
-            aria-label={t("Open account menu")}
-            className="public-account-trigger"
-            onClick={() => setAccountMenuOpen((open) => !open)}
-            type="button"
-          >
-            <UserRound size={20} />
-            <ChevronDown size={14} />
-          </button>
-          {accountMenuOpen && (
-            <div className="public-account-menu" id="public-account-menu">
-              <button className="public-menu-row" onClick={() => { setAccountMenuOpen(false); setAuthModalOpen(true); }} type="button">
-                <UserRound size={19} /><span>{t("Log in / Sign up")}</span><ArrowRight size={15} />
-              </button>
-              <button
-                aria-label={t("Change language")}
-                className="public-menu-row"
-                onClick={() => setLanguage(language === "en" ? "bn" : "en")}
-                type="button"
-              >
-                <Globe2 size={19} /><span>{language === "en" ? t("English") : t("বাংলা")}</span><ArrowRight size={15} />
-              </button>
-            </div>
-          )}
-        </div>
+        <PublicAccountMenu onOpenAuth={() => setAuthModalOpen(true)} />
       </header>
 
       <section className="public-landing-hero">
@@ -59,20 +32,24 @@ function PublicHomeContent() {
           <h1>{t("Local rides, built around your community.")}</h1>
           <p>{t("Book rides, coordinate drivers, and manage your community fleet with EVkap.")}</p>
           <div className="public-landing-actions">
-            <Link className="public-landing-primary" href="/login">{t("Get started")} <ArrowRight size={17} /></Link>
-            <Link className="public-landing-secondary" href="/register">{t("Create an account")}</Link>
+            <button className="public-landing-primary" onClick={() => setAuthModalOpen(true)} type="button">
+              {t("Get started")} <ArrowRight size={17} />
+            </button>
+            <Link className="public-landing-secondary" href="/how-it-works">
+              {t("Explore how it works")} <ArrowRight size={15} />
+            </Link>
           </div>
         </div>
 
         <aside aria-label={t("Community electric vehicle rides")} className="public-landing-visual">
           <div className="public-landing-photo-primary">
             <Image
-              alt={t("White electric passenger shuttle in a pedestrian plaza")}
+              alt={t("EVkap electric shuttle carrying passengers")}
               className="public-landing-photo-image"
               fill
               priority
               sizes="(max-width: 760px) 92vw, 50vw"
-              src="/evkap-rickshaw-hero.jpeg"
+              src="/hero.png"
             />
             <div className="public-landing-photo-shade" />
             <div className="public-landing-photo-copy">
@@ -84,8 +61,15 @@ function PublicHomeContent() {
       </section>
 
       <footer className="public-landing-footer">
-        <Link aria-label="EVkap home" className="public-footer-brand" href="/"><ProjectLogo className="brand-logo-public-footer" /></Link>
-        <span>{t("Moving communities, one clean ride at a time.")}</span>
+        <Link aria-label="EVkap home" className="public-footer-brand" href="/#home"><ProjectLogo className="brand-logo-public-footer" /></Link>
+        <span>{t("EVkap helps organize rides in your area.")}</span>
+        <nav aria-label={t("Public information links")} className="public-landing-footer-links">
+          <Link href="/how-it-works">{t("How it works")}</Link>
+          <Link href="/terms">{t("Terms")}</Link>
+          <Link href="/privacy">{t("Privacy")}</Link>
+          <Link href="/faq">{t("FAQ")}</Link>
+          <Link href="/developers">{t("Developers")}</Link>
+        </nav>
       </footer>
       {authModalOpen && <AuthEntryModal onClose={() => setAuthModalOpen(false)} />}
     </main>

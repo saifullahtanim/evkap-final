@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { useAuthLocale } from "@/components/auth-locale";
 import { ProjectLogo } from "@/components/project-logo";
 
@@ -9,9 +10,12 @@ export function AuthHeader() {
 
   return (
     <header className="auth-topbar">
-      <Link href="/" className="auth-brand" aria-label="EVkap home">
-        <ProjectLogo className="brand-logo-auth" priority />
-      </Link>
+      <div className="auth-header-leading">
+        <Link href="/#home" className="auth-brand" aria-label="EVkap home">
+          <ProjectLogo className="brand-logo-auth" priority />
+        </Link>
+        <Link className="auth-home-link" href="/#home"><ArrowLeft size={15} />{t("Back to home")}</Link>
+      </div>
       <div className="auth-header-actions">
         <div className="auth-language-switch" role="group" aria-label={t("Language")}>
           <button type="button" className={language === "en" ? "selected" : ""} aria-pressed={language === "en"} onClick={() => setLanguage("en")}>EN</button>

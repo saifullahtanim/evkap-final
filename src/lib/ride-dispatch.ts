@@ -22,14 +22,14 @@ export function findNearestAvailableDriverId(
   busyDriverIds: ReadonlySet<string>,
   now = Date.now(),
 ) {
-  if (pickup.latitude === null || pickup.longitude === null) return null;
+  if (pickup.latitude === null || pickup.longitude === null || !pickup.zoneId) return null;
 
   let nearestInPickupZone: { driverId: string; distance: number } | null = null;
-  let nearestElsewhere: { driverId: string; distance: number } | null = null;
   for (const vehicle of vehicles) {
     if (
       !vehicle.assigned_driver_id
       || !vehicle.duty_zone_id
+      || vehicle.duty_zone_id !== pickup.zoneId
       || busyDriverIds.has(vehicle.assigned_driver_id)
       || vehicle.operational_status !== "ONLINE"
       || vehicle.last_lat === null
@@ -46,9 +46,7 @@ export function findNearestAvailableDriverId(
       pickup.latitude,
       pickup.longitude,
     );
-    const currentNearest: { driverId: string; distance: number } | null = pickup.zoneId && vehicle.duty_zone_id === pickup.zoneId
-      ? nearestInPickupZone
-      : nearestElsewhere;
+    const currentNearest = nearestInPickupZone;
     if (
       !currentNearest
       || distance < currentNearest.distance
@@ -58,10 +56,9 @@ export function findNearestAvailableDriverId(
         driverId: vehicle.assigned_driver_id,
         distance,
       };
-      if (pickup.zoneId && vehicle.duty_zone_id === pickup.zoneId) nearestInPickupZone = nearest;
-      else nearestElsewhere = nearest;
+      nearestInPickupZone = nearest;
     }
   }
 
-  return nearestInPickupZone?.driverId ?? nearestElsewhere?.driverId ?? null;
+  return nearestInPickupZone?.driverId ?? null;
 }

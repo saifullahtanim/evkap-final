@@ -34,19 +34,20 @@ import {
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ProfileEditor } from "@/components/profile-editor";
 import { ProjectLogo } from "@/components/project-logo";
 import { RoleApplicationsManager } from "@/components/role-applications-manager";
 import { ServiceLocationsManager } from "@/components/service-locations-manager";
 import { SuperAdminOverview } from "@/components/super-admin-overview";
 import { useAuthLocale } from "@/components/auth-locale";
+import { useBrandTransition } from "@/components/brand-transition";
 import { useDriverPresence, type DriverVehicleRegistration } from "@/hooks/use-driver-presence";
 import type { AccountProfile, AccountRole } from "@/lib/account";
 import { apiUrl, authenticatedApiFetch, getApiAccessToken } from "@/lib/api-client";
 import {
   distanceBetweenMeters,
+  rankServiceLocationsByDistance,
   type ServiceLocation,
 } from "@/lib/dhaka-zones";
 import { DHAKA_RIDE_PLACES, getDhakaRidePlace } from "@/lib/dhaka-places";
@@ -58,6 +59,7 @@ import {
   formatRoadDuration,
   type RoadRouteOption,
 } from "@/lib/road-routes";
+import { getCurrentSimulatedRide, getSimulatedCarts, type SimulationCommunity } from "@/lib/fleet-simulation";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 
 const ZoneMap = dynamic(() => import("./dhaka-map"), { ssr: false });
@@ -150,6 +152,7 @@ type Vehicle = {
   id: string;
   driver: string;
   assignedDriverId?: string | null;
+  dutyZoneId: string | null;
   zone: string;
   status: "Online" | "Offline" | "Charging" | "Damaged";
   battery: number | null;
@@ -266,6 +269,7 @@ function mapDashboardModel(payload: DashboardPayload, accountId: string): DemoSt
       id: vehicle.id,
       driver: vehicle.assigned_driver_id ? profilesById.get(vehicle.assigned_driver_id) ?? "Unassigned" : "Unassigned",
       assignedDriverId: vehicle.assigned_driver_id,
+      dutyZoneId: vehicle.duty_zone_id,
       zone: vehicle.current_zone_id ? zonesById.get(vehicle.current_zone_id) ?? "Unknown zone" : "Unassigned",
       status: vehicle.operational_status === "ONLINE"
         && vehicle.last_seen_at
@@ -351,7 +355,7 @@ function formatDistance(distanceMeters: number) {
 
 export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   const { language, setLanguage, t } = useAuthLocale();
-  const router = useRouter();
+  const { hideWorkspaceLoading } = useBrandTransition();
   const [account, setAccount] = useState(profile);
   const role = roleFromProfile(account.role);
   const driverPresence = useDriverPresence(role === "Driver");
@@ -360,6 +364,12 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   const [dashboardLoading, setDashboardLoading] = useState(true);
   const [dashboardError, setDashboardError] = useState("");
   const [selectedLocationName, setSelectedLocationName] = useState("");
+  const [areaWelcomeOpen, setAreaWelcomeOpen] = useState(false);
+  const [welcomeManualLocationName, setWelcomeManualLocationName] = useState("");
+  const [areaSuggestions, setAreaSuggestions] = useState<{ location: ServiceLocation; distanceMeters: number }[]>([]);
+  const [areaSuggestionLoading, setAreaSuggestionLoading] = useState(false);
+  const [areaSuggestionError, setAreaSuggestionError] = useState("");
+  const [areaLocationVerification, setAreaLocationVerification] = useState<{ area: string; accuracyMeters: number } | null>(null);
   const [locationSelectionReady, setLocationSelectionReady] = useState(false);
   const [locationsLoaded, setLocationsLoaded] = useState(false);
   const [to, setTo] = useState("");
@@ -370,6 +380,7 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   const [toast, setToast] = useState("");
   const [unreadRideUpdates, setUnreadRideUpdates] = useState(0);
   const [accountMenu, setAccountMenu] = useState(false);
+  const [signOutPending, setSignOutPending] = useState(false);
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [vehicleDialogOpen, setVehicleDialogOpen] = useState(false);
   const [driverVehicleDialogOpen, setDriverVehicleDialogOpen] = useState(false);
@@ -379,6 +390,8 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   const [paymentSubmitting, setPaymentSubmitting] = useState(false);
   const [paymentError, setPaymentError] = useState("");
   const [serviceLocations, setServiceLocations] = useState<ServiceLocation[]>([]);
+  const [simulationCommunities, setSimulationCommunities] = useState<SimulationCommunity[]>([]);
+  const [simulationError, setSimulationError] = useState("");
   const [pickupSelectionId, setPickupSelectionId] = useState("");
   const [dropoffSelectionId, setDropoffSelectionId] = useState("");
   const [placeLookupTarget, setPlaceLookupTarget] = useState<RidePlaceTarget | null>(null);
@@ -388,7 +401,64 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   const [roadRoutesLoading, setRoadRoutesLoading] = useState(false);
   const [roadRoutesError, setRoadRoutesError] = useState("");
   const areaStorageKey = `evkap-service-location:${account.id}`;
+  const areaWelcomeStorageKey = `evkap-area-welcome-completed:${account.id}`;
+  const welcomeFirstName = account.fullName.trim().split(/\s+/)[0] || t("friend");
   const rideStatusSnapshot = useRef<Map<string, string> | null>(null);
+  const automaticLocationCheckAccountId = useRef<string | null>(null);
+
+  useEffect(() => {
+    const idleLimitMs = 3 * 60 * 1_000;
+    let lastActivityAt = Date.now();
+    let timeoutId = 0;
+    let signingOut = false;
+
+    const scheduleIdleCheck = () => {
+      window.clearTimeout(timeoutId);
+      const remaining = idleLimitMs - (Date.now() - lastActivityAt);
+      timeoutId = window.setTimeout(() => {
+        if (Date.now() - lastActivityAt < idleLimitMs) {
+          scheduleIdleCheck();
+          return;
+        }
+        if (signingOut) return;
+        signingOut = true;
+        void (async () => {
+          try {
+            const { error } = await getSupabaseBrowserClient().auth.signOut();
+            if (error) throw error;
+            window.location.replace("/");
+          } catch (error) {
+            signingOut = false;
+            lastActivityAt = Date.now();
+            setToast(error instanceof Error ? error.message : "Could not sign out after inactivity. Please try again.");
+            scheduleIdleCheck();
+          }
+        })();
+      }, Math.max(remaining, 0));
+    };
+
+    const recordActivity = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastActivityAt < 1_000) return;
+      lastActivityAt = now;
+      scheduleIdleCheck();
+    };
+    const checkOnVisibility = () => {
+      if (document.visibilityState === "visible") scheduleIdleCheck();
+    };
+
+    const activityEvents: (keyof DocumentEventMap)[] = ["pointerdown", "pointermove", "keydown", "touchstart", "scroll"];
+    activityEvents.forEach((eventName) => document.addEventListener(eventName, recordActivity, { passive: true }));
+    document.addEventListener("visibilitychange", checkOnVisibility);
+    scheduleIdleCheck();
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      activityEvents.forEach((eventName) => document.removeEventListener(eventName, recordActivity));
+      document.removeEventListener("visibilitychange", checkOnVisibility);
+    };
+  }, [account.id]);
 
   useEffect(() => {
     let active = true;
@@ -449,42 +519,90 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   }, [account.id, role]);
 
   useEffect(() => {
+    if (!dashboardLoading && locationsLoaded) hideWorkspaceLoading();
+  }, [dashboardLoading, hideWorkspaceLoading, locationsLoaded]);
+
+  useEffect(() => {
     const savedLocationName = window.localStorage.getItem(areaStorageKey);
     if (savedLocationName) setSelectedLocationName(savedLocationName);
+    setWelcomeManualLocationName(savedLocationName ?? "");
+    setAreaSuggestions([]);
+    setAreaSuggestionError("");
+    setAreaSuggestionLoading(false);
+    setAreaLocationVerification(null);
+    setAreaWelcomeOpen(
+      role === "Passenger"
+      && window.sessionStorage.getItem(areaWelcomeStorageKey) !== "completed",
+    );
     setLocationSelectionReady(true);
-  }, [areaStorageKey]);
+  }, [areaStorageKey, areaWelcomeStorageKey, role]);
 
   useEffect(() => {
     let active = true;
-    const loadLocations = () => {
-      fetch(apiUrl("/api/locations"))
-        .then(async (response) => {
-          const result = await response.json() as { locations?: ServiceLocation[]; error?: string };
-          if (!response.ok || !result.locations?.length) {
-            throw new Error(result.error ?? "Service locations could not be loaded.");
-          }
-          return result.locations;
-        })
-        .then((locations) => {
-          if (active) {
-            setServiceLocations(locations);
-            setLocationsLoaded(true);
-          }
-        })
-        .catch((error: unknown) => {
-          if (active) {
-            setToast(error instanceof Error ? error.message : "Service locations could not be loaded.");
-            setLocationsLoaded(true);
-          }
-        });
+    const loadLocations = async () => {
+      try {
+        const response = await authenticatedApiFetch("/api/locations");
+        const result = await response.json() as { locations?: ServiceLocation[]; error?: string };
+        if (!response.ok || !result.locations?.length) {
+          throw new Error(result.error ?? "Service locations could not be loaded.");
+        }
+        if (active) setServiceLocations(result.locations);
+      } catch (error) {
+        if (active) {
+          setToast(error instanceof Error ? error.message : "Service locations could not be loaded.");
+        }
+      } finally {
+        if (active) setLocationsLoaded(true);
+      }
     };
-    loadLocations();
+    void loadLocations();
     window.addEventListener("evkap:locations-updated", loadLocations);
     return () => {
       active = false;
       window.removeEventListener("evkap:locations-updated", loadLocations);
     };
   }, []);
+
+  useEffect(() => {
+    if (role !== "Passenger" && role !== "Super admin") return;
+    const selectedArea = serviceLocations.find((location) => location.nameEn === selectedLocationName)
+      ?? serviceLocations[0];
+    if (role === "Passenger") {
+      setSimulationCommunities([]);
+      if (!selectedArea) return;
+    }
+    let active = true;
+    let requestInFlight = false;
+    const loadSimulation = async () => {
+      if (requestInFlight) return;
+      requestInFlight = true;
+      try {
+        const areaQuery = role === "Passenger" && selectedArea
+          ? `?areaId=${encodeURIComponent(selectedArea.id)}`
+          : "";
+        const response = await authenticatedApiFetch(`/api/simulation/fleet${areaQuery}`);
+        const result = await response.json() as { communities?: SimulationCommunity[]; error?: string };
+        if (!response.ok || !Array.isArray(result.communities)) {
+          throw new Error(result.error ?? "Fleet simulation could not be loaded.");
+        }
+        if (active) {
+          setSimulationCommunities(result.communities);
+          setSimulationError("");
+        }
+      } catch (error) {
+        if (active) setSimulationError(error instanceof Error ? error.message : "Fleet simulation could not be loaded.");
+      } finally {
+        requestInFlight = false;
+      }
+    };
+
+    void loadSimulation();
+    const refresh = window.setInterval(() => void loadSimulation(), 5 * 60 * 1_000);
+    return () => {
+      active = false;
+      window.clearInterval(refresh);
+    };
+  }, [role, selectedLocationName, serviceLocations]);
 
   useEffect(() => {
     if (!locationSelectionReady || !locationsLoaded) return;
@@ -495,6 +613,14 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
       setSelectedLocationName(serviceLocations[0]?.nameEn ?? "");
     }
   }, [locationSelectionReady, locationsLoaded, mapSelectionTarget, selectedLocationName, serviceLocations]);
+  useEffect(() => {
+    if (
+      !locationsLoaded
+      || !welcomeManualLocationName
+      || serviceLocations.some((location) => location.nameEn === welcomeManualLocationName)
+    ) return;
+    setWelcomeManualLocationName("");
+  }, [locationsLoaded, serviceLocations, welcomeManualLocationName]);
   useEffect(() => {
     if (!locationsLoaded || !to || serviceLocations.some((location) => location.nameEn === to)) return;
     setDropoffPlace(null);
@@ -522,13 +648,106 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
       cancelPlaceLookup();
       setPickupPlace(null);
       setPickupSelectionId(`area:${location.id}`);
+      setDropoffPlace(null);
+      setDropoffSelectionId(`area:${location.id}`);
+      setTo(location.nameEn);
       if (mapSelectionTarget === "pickup") setMapSelectionTarget(null);
+      if (mapSelectionTarget === "destination") setMapSelectionTarget(null);
       setSelectedLocationName(location.nameEn);
     }
   };
+  const completeAreaWelcome = (location?: ServiceLocation) => {
+    if (location) setFrom(location.nameEn);
+    window.sessionStorage.setItem(areaWelcomeStorageKey, "completed");
+    setAreaWelcomeOpen(false);
+    setAreaSuggestions([]);
+    setAreaSuggestionError("");
+    setAreaSuggestionLoading(false);
+    setAreaLocationVerification(null);
+  };
+  const suggestNearbyArea = useCallback(() => {
+    setAreaSuggestions([]);
+    setAreaSuggestionError("");
+    setAreaLocationVerification(null);
+    if (!navigator.geolocation) {
+      setAreaSuggestionError(t("Your browser does not support location detection."));
+      return;
+    }
+
+    setAreaSuggestionLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const { latitude, longitude } = position.coords;
+        void (async () => {
+          try {
+            const response = await authenticatedApiFetch("/api/locations/resolve", {
+              method: "POST",
+              body: JSON.stringify({ latitude, longitude, language }),
+            });
+            const result = await response.json() as {
+              area?: string;
+              error?: string;
+              code?: string;
+            };
+            if (!response.ok) {
+              setAreaSuggestionError(t(result.code === "OUTSIDE_SERVICE_AREA"
+                ? "You are outside our service area. EVkap currently serves Dhaka."
+                : result.error ?? "Your location could not be verified. Try again or choose an area manually."));
+              return;
+            }
+
+            const verifiedLocation = serviceLocations.find((location) => location.nameEn === result.area);
+            if (!verifiedLocation) {
+              setAreaSuggestionError(t("Your location is outside the configured service areas."));
+              return;
+            }
+
+            const suggestions = rankServiceLocationsByDistance(
+              latitude,
+              longitude,
+              serviceLocations,
+              MAX_RIDE_PLACE_DISTANCE_METERS,
+            ).slice(0, 3);
+            if (!suggestions.some(({ location }) => location.id === verifiedLocation.id)) {
+              setAreaSuggestionError(t("Your location is outside the configured service areas."));
+              return;
+            }
+            setAreaSuggestions(suggestions);
+            setWelcomeManualLocationName(suggestions[0].location.nameEn);
+            setAreaLocationVerification({
+              area: verifiedLocation.nameEn,
+              accuracyMeters: position.coords.accuracy,
+            });
+          } catch {
+            setAreaSuggestionError(t("Your location could not be verified. Try again or choose an area manually."));
+          } finally {
+            setAreaSuggestionLoading(false);
+          }
+        })();
+      },
+      (error) => {
+        setAreaSuggestionError(t(error.code === error.PERMISSION_DENIED
+          ? "Location permission was denied. Allow location access in your browser and try again."
+          : "Your location could not be determined. Try again or check your browser settings."));
+        setAreaSuggestionLoading(false);
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15_000 },
+    );
+  }, [language, serviceLocations, t]);
+  useEffect(() => {
+    if (
+      !areaWelcomeOpen
+      || role !== "Passenger"
+      || !locationsLoaded
+      || !serviceLocations.length
+      || automaticLocationCheckAccountId.current === account.id
+    ) return;
+    automaticLocationCheckAccountId.current = account.id;
+    suggestNearbyArea();
+  }, [account.id, areaWelcomeOpen, locationsLoaded, role, serviceLocations.length, suggestNearbyArea]);
   const setDestination = (name: string) => {
     const location = serviceLocations.find((candidate) => candidate.nameEn === name);
-    if (!location) return;
+    if (!location || location.nameEn !== selectedLocation?.nameEn) return;
     cancelPlaceLookup();
     setDropoffPlace(null);
     setDropoffSelectionId(`area:${location.id}`);
@@ -615,8 +834,8 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
     if (kind !== "place") return;
     const option = getDhakaRidePlace(id);
     const location = option && serviceLocations.find((candidate) => candidate.nameEn === option.areaName);
-    if (!option || !location) {
-      setToast("That landmark is not available in the selected Dhaka service area.");
+    if (!option || !location || location.nameEn !== selectedLocation?.nameEn) {
+      setToast("That landmark is not available in the selected service area.");
       return;
     }
 
@@ -636,9 +855,8 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
     }
 
     try {
-      const response = await fetch(apiUrl("/api/locations/resolve-place"), {
+      const response = await authenticatedApiFetch("/api/locations/resolve-place", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ placeId: option.id }),
         signal: controller.signal,
       });
@@ -780,15 +998,14 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
     setProfileEditorOpen(true);
   };
   const signOut = async () => {
+    if (signOutPending) return;
+    setSignOutPending(true);
     try {
       const { error } = await getSupabaseBrowserClient().auth.signOut();
-      if (error) {
-        showToast("Could not sign out. Please try again.");
-        return;
-      }
-      router.replace("/login");
-      router.refresh();
+      if (error) throw error;
+      window.location.replace("/");
     } catch (error) {
+      setSignOutPending(false);
       showToast(error instanceof Error ? error.message : "Could not sign out. Please try again.");
     }
   };
@@ -1026,6 +1243,7 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
         id: vehicle.id,
         driver: driver?.fullName ?? "Unassigned",
         assignedDriverId: driver?.id ?? null,
+        dutyZoneId: null,
         zone: currentZone?.nameEn ?? "Unassigned",
         status: "Offline",
         battery: null,
@@ -1045,6 +1263,7 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
         id: vehicle.id,
         driver: account.fullName,
         assignedDriverId: account.id,
+        dutyZoneId: null,
         zone: "Unassigned",
         status: "Offline",
         battery: null,
@@ -1076,6 +1295,7 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   };
   const nav = navByRole[role];
   const shellRole = role.toLowerCase().replaceAll(" ", "-");
+  const dashboardRoleLabel = role === "Super admin" ? t("Organization") : t(role);
   const openTab = (next: Tab) => {
     setTab(next);
     if (next === "My rides") setUnreadRideUpdates(0);
@@ -1091,7 +1311,7 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   return (
     <div className={`app-shell app-shell-${shellRole}`}>
       <aside className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}>
-        <Link href="/" className="brand" aria-label="EVkap home"><ProjectLogo className="brand-logo-sidebar" priority /></Link>
+        <Link href="/" className="brand" aria-label={t("Dashboard home")} onClick={() => openTab("Overview")}><ProjectLogo className="brand-logo-sidebar" priority /></Link>
         <div className="community-switcher">
           <div className="community-avatar">D</div>
           <div className="community-label"><strong>Dhaka City Network</strong><span>Bangladesh</span></div>
@@ -1110,7 +1330,7 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
         </nav>
         <div className="sidebar-bottom">
           <button className="nav-item settings-link" onClick={openProfileEditor}><Settings size={18} /><span>{t("Profile settings")}</span></button>
-          <div className="profile-mini"><div className="profile-avatar">{initials(account.fullName)}</div><div className="profile-meta"><strong>{account.fullName}</strong><span>{t(role)}</span></div><button className="icon-button profile-more" aria-label={t("Edit profile")} onClick={openProfileEditor}><MoreHorizontal size={18} /></button></div>
+          <div className="profile-mini"><div className="profile-avatar">{initials(account.fullName)}</div><div className="profile-meta"><strong>{account.fullName}</strong><span>{dashboardRoleLabel}</span></div><button className="icon-button profile-more" aria-label={t("Edit profile")} onClick={openProfileEditor}><MoreHorizontal size={18} /></button></div>
         </div>
       </aside>
 
@@ -1133,8 +1353,8 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
               {unreadRideUpdates > 0 && <i />}
             </button>
             <div className="role-picker-wrap">
-              <button className="role-picker" aria-expanded={accountMenu} aria-label={t("Account menu for role").replace("{role}", t(role))} onClick={() => setAccountMenu((value) => !value)}><span className="role-dot" />{t(role)}<ChevronDown size={14} /></button>
-              {accountMenu && <div className="account-menu" role="menu"><div className="account-menu-header"><strong>{account.fullName}</strong><span>{account.email}</span></div><button role="menuitem" onClick={openProfileEditor}><UserRound size={15} /> {t("Edit profile")}</button><button role="menuitem" onClick={signOut}><LogOut size={15} /> {t("Sign out")}</button></div>}
+              <button className="role-picker" aria-expanded={accountMenu} aria-label={t("Account menu for role").replace("{role}", dashboardRoleLabel)} onClick={() => setAccountMenu((value) => !value)}><span className="role-dot" />{dashboardRoleLabel}<ChevronDown size={14} /></button>
+              {accountMenu && <div className="account-menu" role="menu"><div className="account-menu-header"><strong>{account.fullName}</strong><span>{account.email}</span></div><button role="menuitem" onClick={openProfileEditor}><UserRound size={15} /> {t("Edit profile")}</button><button aria-busy={signOutPending} disabled={signOutPending} role="menuitem" onClick={signOut}><LogOut size={15} /> {t(signOutPending ? "Signing out…" : "Sign out")}</button></div>}
             </div>
           </div>
         </header>
@@ -1150,6 +1370,8 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
           {role === "Passenger" && tab === "Overview" && <PassengerOverview
             model={model}
             serviceLocations={serviceLocations}
+            simulationCommunity={simulationCommunities[0]}
+            simulationError={simulationError}
             from={from}
             to={to}
             pickupPlace={pickupPlace}
@@ -1193,7 +1415,7 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
             onComplete={(id) => updateRide(id, "Completed")}
             onSos={triggerSos}
           />}
-          {(role === "Community admin" || role === "Super admin") && tab === "Overview" && <AdminOverview role={role} model={model} locationCount={serviceLocations.length} onFleet={() => openTab("Fleet")} onAlerts={() => openTab("Safety & SOS")} onRides={() => openTab("My rides")} />}
+          {(role === "Community admin" || role === "Super admin") && tab === "Overview" && <AdminOverview role={role} model={model} locationCount={serviceLocations.length} simulationCommunities={simulationCommunities} simulationError={simulationError} onFleet={() => openTab("Fleet")} onAlerts={() => openTab("Safety & SOS")} onRides={() => openTab("My rides")} />}
           {tab === "Live zones" && <ZonesView model={model} locations={serviceLocations} activeLocation={selectedLocation} />}
           {tab === "Locations" && <ServiceLocationsManager />}
           {tab === "Access requests" && <RoleApplicationsManager />}
@@ -1203,7 +1425,7 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
           {tab === "Safety & SOS" && <SafetyView accountId={account.id} model={model} role={role} serviceArea={from} onSos={triggerSos} onResolve={resolveAlert} />}
         </div>
         {(role === "Passenger" || role === "Driver") && <nav className="ride-bottom-nav" aria-label="Ride app navigation">{nav.map((item) => { const Icon = iconForTab[item]; const label = item === "Overview" ? "Home" : item === "Live zones" ? "Map" : item === "My rides" ? "Rides" : "Safety"; return <button className={tab === item ? "ride-nav-active" : ""} key={item} onClick={() => openTab(item)}><Icon size={18} /><span>{label}</span></button>; })}</nav>}
-        <footer className="footer"><span><span className="footer-leaf"><Leaf size={13} /></span> Moving communities, one clean ride at a time.</span><span><Link aria-label="EVkap home" href="/"><ProjectLogo className="brand-logo-dashboard-footer" /></Link><i /> v1.0.0</span></footer>
+        <footer className="footer"><span><span className="footer-leaf"><Leaf size={13} /></span> Moving communities, one clean ride at a time.</span><span><Link aria-label={t("Dashboard home")} href="/" onClick={() => openTab("Overview")}><ProjectLogo className="brand-logo-dashboard-footer" /></Link><i /> v1.0.0</span></footer>
       </main>
       {toast && <div className="toast"><span className="toast-check"><Check size={15} /></span>{toast}<button aria-label="Dismiss notification" onClick={() => setToast("")}><X size={15} /></button></div>}
       {mobileMenu && <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setMobileMenu(false)} />}
@@ -1219,6 +1441,86 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
         onClose={() => setDriverVehicleDialogOpen(false)}
         onSave={registerOwnVehicle}
       />}
+      {areaWelcomeOpen && role === "Passenger" && locationsLoaded && serviceLocations.length > 0 && (
+        <div className="profile-modal-backdrop area-welcome-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) completeAreaWelcome();
+        }}>
+          <section className="profile-dialog area-welcome-dialog" role="dialog" aria-modal="true" aria-labelledby="area-welcome-title">
+            <div className="area-welcome-hero">
+              <div className="area-welcome-brand">
+                <ProjectLogo className="brand-logo-area-welcome" priority />
+                <button className="area-welcome-close" type="button" aria-label={t("Close")} onClick={() => completeAreaWelcome()}><X size={17} /></button>
+              </div>
+              <div className="area-welcome-person">
+                <div>
+                  <p>{t("WELCOME TO EVKAP")}</p>
+                  <h2 id="area-welcome-title">{t("Welcome")}, {welcomeFirstName}</h2>
+                </div>
+              </div>
+              <p className="area-welcome-question">{t("Which area are you in?")}</p>
+            </div>
+            <p className="area-welcome-copy">{t("Use your current location to find a nearby service area, or choose one below.")}</p>
+            <button className="button-outline area-location-button" type="button" disabled={areaSuggestionLoading} onClick={suggestNearbyArea}>
+              <MapPin className={areaSuggestionLoading ? "area-location-pulse" : undefined} size={16} />
+              {t(areaSuggestionLoading ? "Checking your location…" : "Check my current location")}
+            </button>
+            {areaLocationVerification && (
+              <div className="area-location-verified" role="status">
+                <CircleCheck size={16} />
+                <span>
+                  {t("Location checked with Google Maps")}
+                  <strong>{t(areaLocationVerification.area)} · GPS ±{Math.round(areaLocationVerification.accuracyMeters)} m</strong>
+                </span>
+              </div>
+            )}
+            {areaSuggestions.length > 0 && (
+              <div className="area-recommendations" aria-live="polite">
+                <div className="area-recommendations-heading">
+                  <span className="area-nearby-label"><MapPin size={14} />{t("Nearby service areas")}</span>
+                  <small>{t("Nearest first")}</small>
+                </div>
+                {areaSuggestions.map((suggestion, index) => (
+                  <div className={`area-suggestion-card ${index === 0 ? "area-suggestion-card-best" : ""}`} key={suggestion.location.id}>
+                    <span className="area-suggestion-rank" aria-hidden="true">
+                      {index + 1}
+                    </span>
+                    <div className="area-suggestion-copy">
+                      <strong>
+                        {t(suggestion.location.nameEn)}
+                        {index === 0 && <span className="area-suggestion-best-label">{t("Closest")}</span>}
+                      </strong>
+                      <small>{formatDistance(suggestion.distanceMeters)} · {t("from your current location")}</small>
+                    </div>
+                    <button className="button-primary" type="button" onClick={() => completeAreaWelcome(suggestion.location)}>
+                      {t(index === 0 ? "Use this area" : "Choose")}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {areaSuggestionError && <p className="area-suggestion-error" role="alert">{areaSuggestionError}</p>}
+            <label className="area-manual-field">
+              <span>{t("Or choose an area manually")}</span>
+              <select value={welcomeManualLocationName} onChange={(event) => setWelcomeManualLocationName(event.target.value)}>
+                <option value="" disabled>{t("Select a service area")}</option>
+                {serviceLocations.map((location) => <option key={location.id} value={location.nameEn}>{t(location.nameEn)}</option>)}
+              </select>
+            </label>
+            <button
+              className="button-primary area-welcome-continue"
+              type="button"
+              disabled={!welcomeManualLocationName}
+              onClick={() => {
+                const location = serviceLocations.find((candidate) => candidate.nameEn === welcomeManualLocationName);
+                if (location) completeAreaWelcome(location);
+              }}
+            >
+              {t("Continue with this area")}
+            </button>
+            <p className="area-welcome-footnote">{t("Only areas in your community are available. You can change this later from Service area.")}</p>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
@@ -1271,6 +1573,8 @@ function MetricCard({ label, value, detail, icon: Icon, tone = "green", trend }:
 function PassengerOverview({
   model,
   serviceLocations,
+  simulationCommunity,
+  simulationError,
   from,
   to,
   pickupPlace,
@@ -1296,6 +1600,8 @@ function PassengerOverview({
 }: {
   model: DemoState;
   serviceLocations: ServiceLocation[];
+  simulationCommunity?: SimulationCommunity;
+  simulationError: string;
   from: string;
   to: string;
   pickupPlace: RidePlace | null;
@@ -1319,13 +1625,17 @@ function PassengerOverview({
   onTrack: () => void;
   onSos: () => void;
 }) {
+  const { t } = useAuthLocale();
   const activeRide = model.rides.find((ride) => ride.passenger === "You" && isActiveRide(ride));
+  const selectedLocation = serviceLocations.find((location) => location.nameEn === from);
   const availableVehicles = model.vehicles.filter(
     (vehicle): vehicle is Vehicle & { latitude: number; longitude: number } => (
-      vehicle.status === "Online" && vehicle.latitude !== null && vehicle.longitude !== null
+      vehicle.status === "Online"
+      && vehicle.dutyZoneId === selectedLocation?.id
+      && vehicle.latitude !== null
+      && vehicle.longitude !== null
     ),
   );
-  const selectedLocation = serviceLocations.find((location) => location.nameEn === from);
   const nearestVehicle = selectedLocation
     ? availableVehicles
       .map((vehicle) => ({
@@ -1361,10 +1671,15 @@ function PassengerOverview({
   const areaSelectionValue = (location: ServiceLocation) => `area:${location.id}`;
   const placeSelectionValue = (placeId: string) => `place:${placeId}`;
   const nearestDistance = nearestVehicle ? formatDistance(nearestVehicle.distance) : null;
+  const simulationNow = Date.now();
+  const simulatedCarts = simulationCommunity ? getSimulatedCarts(simulationCommunity, simulationNow) : [];
+  const simulatedRide = simulationCommunity
+    ? getCurrentSimulatedRide(simulationCommunity, simulatedCarts, simulationNow)
+    : null;
 
   return <div className="ride-hailing-layout">
     <section className="ride-map-card">
-      <div className="ride-map-topline"><span><MapPin size={15} /> LIVE SERVICE MAP</span></div>
+      <div className="ride-map-topline"><span><MapPin size={15} /> {t("COMMUNITY MAP")}</span></div>
       <div className="ride-map-visual">
         <ZoneMap
           key="passenger-map"
@@ -1379,11 +1694,32 @@ function PassengerOverview({
           mapSelectionTarget={mapSelectionTarget}
           roadRoutes={roadRoutes}
           selectedRoadRouteIndex={selectedRoadRouteIndex}
+          simulationCommunity={simulationCommunity}
         />
         <div className="map-location-chip"><MapPin size={16} /><span>Pickup location<strong>{pickupSelectionId ? pickupPlace?.name ?? from : "Choose pickup location"}</strong></span></div>
-        <div className="map-vehicle-chip"><CarFront size={16} /><span>{availableVehicles.length} vehicles online</span></div>
+        <div className="map-vehicle-chip" role="status">
+          <CarFront size={16} />
+          <span>
+            <strong>{availableVehicles.length} {t("real vehicles online")}</strong>
+            {simulatedCarts.length > 0 && <small>{simulatedCarts.length} {t("simulated in community · not bookable")}</small>}
+          </span>
+        </div>
       </div>
-      <div className="ride-map-footer"><div><span className="map-footer-icon"><Zap size={17} /></span><span><strong>{nearestVehicle ? `Nearest online vehicle · ${nearestDistance} away` : "No drivers online yet"}</strong><small>{nearestVehicle ? "Live GPS position · pickup-area drivers are prioritized for matching" : "You can still request a ride; it will queue until a driver is online."}</small></span></div>{selectedLocation && <a className="map-details-link" href={`https://www.google.com/maps/search/?api=1&query=${selectedLocation.latitude},${selectedLocation.longitude}`} target="_blank" rel="noreferrer">Area details <ArrowRight size={14} /></a>}</div>
+      <div className="ride-map-footer"><div><span className="map-footer-icon"><Zap size={17} /></span><span><strong>{nearestVehicle ? `Nearest online vehicle · ${nearestDistance} away` : "No drivers online in this area"}</strong><small>{nearestVehicle ? "Only drivers assigned to your selected service area can accept this ride." : "Your request will stay queued until a driver in this service area is online."}</small></span></div>{selectedLocation && <a className="map-details-link" href={`https://www.google.com/maps/search/?api=1&query=${selectedLocation.latitude},${selectedLocation.longitude}`} target="_blank" rel="noreferrer">Area details <ArrowRight size={14} /></a>}</div>
+      {simulationCommunity && simulatedCarts.length > 0 && simulatedRide && (
+        <div className="simulation-passenger-card">
+          <div className="simulation-passenger-heading"><span className="simulation-live-dot" /> <strong>{t("SIMULATED · DEMO CARTS")}</strong><span>{t("Not live GPS")}</span></div>
+          <p>{t("Demo carts follow this community road loop at 10 km/h. A separate demo ride appears every 10 minutes; simulated carts are never included in real bookings.")}</p>
+          <a className="simulation-map-attribution" href="https://www.openstreetmap.org/copyright" rel="noreferrer" target="_blank">{t("OpenStreetMap attribution")}</a>
+          <div className="simulation-passenger-ride">
+            <span>{t("DEMO RIDE")} · {t(simulatedRide.pickup.nameEn)} <ArrowRight size={13} /> {t(simulatedRide.destination.nameEn)}</span>
+            <strong>{t("Accepted by")} {simulatedRide.assignedCart.registration}</strong>
+          </div>
+        </div>
+      )}
+      {(simulationError || (simulationCommunity && simulationCommunity.routeError)) && (
+        <p className="simulation-error" role="status">{t(simulationError || simulationCommunity?.routeError || "")}</p>
+      )}
     </section>
 
     <section className="panel booking-panel ride-booking-sheet">
@@ -1391,7 +1727,7 @@ function PassengerOverview({
       <div className="ride-location-list">
         <label className="ride-location-field"><i className="location-marker pickup-marker" /><span><small>Pickup</small><select value={pickupSelectionId} disabled={placeLookupTarget !== null || pickupLocationLoading} onChange={(event) => void onSelectPlaceOption("pickup", event.target.value)} aria-label="Pickup location"><option value="" disabled>Choose pickup location</option>{selectedLocation && <optgroup label={selectedLocation.nameEn}><option value={areaSelectionValue(selectedLocation)}>{selectedLocation.nameEn} · area center</option>{DHAKA_RIDE_PLACES.filter((place) => place.areaName === selectedLocation.nameEn).map((place) => <option key={place.id} value={placeSelectionValue(place.id)}>{place.label}</option>)}</optgroup>}<option value="my-location">My current location (GPS)</option>{pickupPlace && !pickupPlace.catalogId && pickupSelectionId !== "my-location" && <option value="map-pin">Map pin · {pickupPlace.name}</option>}</select></span></label>
         <button className="swap-locations" aria-label="Swap pickup and destination" disabled={pickupLocationLoading} onClick={onSwap}><ArrowUpDown size={16} /></button>
-        <label className="ride-location-field"><i className="location-marker drop-marker" /><span><small>Destination</small><select value={dropoffSelectionId} disabled={placeLookupTarget !== null} onChange={(event) => void onSelectPlaceOption("destination", event.target.value)} aria-label="Destination location"><option value="" disabled>Choose destination</option>{serviceLocations.map((location) => <optgroup key={location.id} label={location.nameEn}><option value={areaSelectionValue(location)}>{location.nameEn} · area center</option>{DHAKA_RIDE_PLACES.filter((place) => place.areaName === location.nameEn).map((place) => <option key={place.id} value={placeSelectionValue(place.id)}>{place.label}</option>)}</optgroup>)}{dropoffPlace && !dropoffPlace.catalogId && <option value="map-pin">Map pin · {dropoffPlace.name}</option>}</select></span></label>
+        <label className="ride-location-field"><i className="location-marker drop-marker" /><span><small>Destination</small><select value={dropoffSelectionId} disabled={placeLookupTarget !== null} onChange={(event) => void onSelectPlaceOption("destination", event.target.value)} aria-label="Destination location"><option value="" disabled>Choose destination</option>{selectedLocation && <optgroup label={selectedLocation.nameEn}><option value={areaSelectionValue(selectedLocation)}>{selectedLocation.nameEn} · area center</option>{DHAKA_RIDE_PLACES.filter((place) => place.areaName === selectedLocation.nameEn).map((place) => <option key={place.id} value={placeSelectionValue(place.id)}>{place.label}</option>)}</optgroup>}{dropoffPlace && !dropoffPlace.catalogId && <option value="map-pin">Map pin · {dropoffPlace.name}</option>}</select></span></label>
       </div>
       {placeLookupTarget && <p className="place-lookup-status" role="status">Finding the selected {placeLookupTarget} on the map…</p>}
       {pickupLocationLoading && <p className="place-lookup-status" role="status">Finding your current location…</p>}
@@ -1447,7 +1783,7 @@ function PassengerOverview({
       {sameAreaTrip && !hasDistinctSameAreaPoints && <p className="route-validation">Choose two different pickup and destination points in the selected area.</p>}
       {sameAreaTrip && hasDistinctSameAreaPoints && !hasApprovedRoute && <p className="route-validation">Same-area booking is not configured for this service area yet.</p>}
       {hasChosenEndpoints && !hasApprovedRoute && !sameAreaTrip && <p className="route-validation">There is no approved community route for this trip yet.</p>}
-      {activeRide && <div className="active-trip-card"><div className="active-trip-heading"><span className="active-trip-indicator" /><span><strong>{activeRide.status === "Requested" ? "Finding an available driver" : activeRide.status === "Accepted" ? "Driver is on the way" : "Ride in progress"}</strong><small>Ride {activeRide.displayId ?? activeRide.id}</small></span><StatusPill status={activeRide.status} /></div><RideJourney ride={activeRide} />{activeRide.status === "Requested" && <div className="ride-search-status"><span className="live-dot" />{availableVehicles.length ? "Matching pickup-area drivers first, then eligible drivers in other areas…" : "No drivers online yet. Your request will stay queued and update live."}</div>}{activeRide.driverName && <div className="matched-driver"><span className="driver-avatar">{activeRide.driverName.split(" ").map((part) => part[0]).join("")}</span><span><strong>{activeRide.driverName}</strong><small>{activeRide.vehicleId ?? "Community EV"}</small></span></div>}</div>}
+      {activeRide && <div className="active-trip-card"><div className="active-trip-heading"><span className="active-trip-indicator" /><span><strong>{activeRide.status === "Requested" ? "Finding an available driver" : activeRide.status === "Accepted" ? "Driver is on the way" : "Ride in progress"}</strong><small>Ride {activeRide.displayId ?? activeRide.id}</small></span><StatusPill status={activeRide.status} /></div><RideJourney ride={activeRide} />{activeRide.status === "Requested" && <div className="ride-search-status"><span className="live-dot" />{availableVehicles.length ? "Matching drivers assigned to your selected service area…" : "No drivers online in this area. Your request will stay queued and update live."}</div>}{activeRide.driverName && <div className="matched-driver"><span className="driver-avatar">{activeRide.driverName.split(" ").map((part) => part[0]).join("")}</span><span><strong>{activeRide.driverName}</strong><small>{activeRide.vehicleId ?? "Community EV"}</small></span></div>}</div>}
 
       <button className="button-primary book-button ride-book-button" onClick={activeRide ? onTrack : onBook} disabled={!activeRide && !canBookRide}>{activeRide ? "Track your ride" : "Find an EV"} <ArrowRight size={17} /></button>
       <div className="booking-support-row"><span><Shield size={14} /> Estimate only · Final fare uses approved route</span></div>
@@ -1655,10 +1991,12 @@ function DriverOverview({ model, locations, activeLocation, assignedVehicle, dut
   </>;
 }
 
-function AdminOverview({ role, model, locationCount, onFleet, onAlerts, onRides }: {
+function AdminOverview({ role, model, locationCount, simulationCommunities, simulationError, onFleet, onAlerts, onRides }: {
   role: "Community admin" | "Super admin";
   model: DemoState;
   locationCount: number;
+  simulationCommunities: SimulationCommunity[];
+  simulationError: string;
   onFleet: () => void;
   onAlerts: () => void;
   onRides: () => void;
@@ -1673,7 +2011,7 @@ function AdminOverview({ role, model, locationCount, onFleet, onAlerts, onRides 
   const ridesToday = model.rides.filter((ride) => ride.createdAt && new Date(ride.createdAt).toDateString() === today).length;
 
   return <>
-    {isSuperAdmin && <SuperAdminOverview />}
+    {isSuperAdmin && <SuperAdminOverview simulationCommunities={simulationCommunities} simulationError={simulationError} />}
     <section className={`admin-command-banner ${isSuperAdmin ? "admin-command-banner-super" : ""}`}>
       <div className="admin-command-copy">
         <span className="admin-command-icon"><Activity size={19} /></span>

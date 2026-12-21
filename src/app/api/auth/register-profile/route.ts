@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
 import { createSupabaseAdminClient, createSupabaseRequestClient, getBearerToken } from "@/lib/supabase";
 import { DHAKA_SERVICE_AREA_NAME } from "@/lib/dhaka-zones";
-import { isValidPublicSuperAdminCode } from "@/lib/super-admin-code";
+import { isOrganizationPasskeyConfigured, verifyOrganizationPasskey } from "@/lib/organization-passkey";
 
 type RegistrationRequest = {
   email?: string;
   fullName?: string;
   requestedRole?: "PASSENGER" | "DRIVER" | "COMMUNITY_ADMIN" | "SUPER_ADMIN";
-  superAdminPasskey?: string;
-  superAdminCode?: string;
+  organizationPasskey?: string;
 };
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -56,6 +55,15 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "The signed-in account does not match this registration." }, { status: 403 });
   }
 
+  if (requestedRole === "SUPER_ADMIN") {
+    if (!isOrganizationPasskeyConfigured()) {
+      return NextResponse.json({ error: "Organization registration is not configured yet." }, { status: 503 });
+    }
+    if (typeof payload.organizationPasskey !== "string" || !verifyOrganizationPasskey(payload.organizationPasskey)) {
+      return NextResponse.json({ error: "The organization passkey was not accepted." }, { status: 403 });
+    }
+  }
+
   let admin;
   try {
     admin = createSupabaseAdminClient();
@@ -89,54 +97,24 @@ export async function POST(request: Request) {
   }
 
   if (requestedRole === "SUPER_ADMIN") {
-    const suppliedCode = typeof payload.superAdminCode === "string"
-      ? payload.superAdminCode.trim()
-      : typeof payload.superAdminPasskey === "string"
-        ? payload.superAdminPasskey.trim()
-        : "";
-    if (!isValidPublicSuperAdminCode(suppliedCode)) {
-      return NextResponse.json({ error: "The Super Admin setup code is invalid." }, { status: 403 });
+    if (existingProfile) {
+      return NextResponse.json({ error: "This account already has an EVkap profile. Sign in with its assigned workspace." }, { status: 409 });
     }
-
-    if (existingProfile?.is_active && existingProfile.role !== "PASSENGER") {
-      return NextResponse.json({ error: "This account already has an assigned staff role." }, { status: 409 });
-    }
-
-    const { data: pendingApplication, error: pendingLookupError } = await admin
-      .from("role_applications")
-      .select("id")
-      .eq("user_id", user.id)
-      .eq("status", "PENDING")
-      .maybeSingle();
-    if (pendingLookupError) {
-      console.error("Could not check the pending Super Admin registration application.", pendingLookupError);
-      return NextResponse.json({ error: "Your pending application could not be checked." }, { status: 503 });
-    }
-    if (pendingApplication) {
-      return NextResponse.json({ error: "A role application is already pending for this account." }, { status: 409 });
-    }
-
-    const profileData = {
+    const { error: insertError } = await admin.from("profiles").insert({
+      id: user.id,
+      society_id: society.id,
       role: "SUPER_ADMIN",
       full_name: fullName,
+      phone: user.phone ?? null,
       email,
+      preferred_lang: "EN",
       is_active: true,
-    };
-    const { error: profileError } = existingProfile
-      ? await admin.from("profiles").update(profileData).eq("id", user.id)
-      : await admin.from("profiles").insert({
-        id: user.id,
-        society_id: society.id,
-        ...profileData,
-        phone: user.phone ?? null,
-        preferred_lang: "EN",
-      });
-    if (profileError) {
-      console.error("Could not activate the Super Admin profile during registration.", profileError);
-      return NextResponse.json({ error: "Your Super Admin profile could not be created." }, { status: 503 });
+    });
+    if (insertError) {
+      console.error("Could not create an Organization profile during registration.", insertError);
+      return NextResponse.json({ error: "Your Organization profile could not be created." }, { status: 503 });
     }
-
-    return NextResponse.json({ message: "Your Super Admin profile is ready." });
+    return NextResponse.json({ message: "Your Organization profile is ready." });
   }
 
   if (requestedRole === "PASSENGER") {

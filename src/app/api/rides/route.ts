@@ -80,6 +80,12 @@ export async function POST(request: Request) {
   if (profile.role !== "PASSENGER") {
     return NextResponse.json({ error: "Only passengers can request rides." }, { status: 403 });
   }
+  if (payload.pickupZoneId !== payload.dropoffZoneId) {
+    return NextResponse.json(
+      { error: "Pickup and destination must stay within the same selected service area." },
+      { status: 400 },
+    );
+  }
 
   let routeQuery = supabase
     .from("routes")

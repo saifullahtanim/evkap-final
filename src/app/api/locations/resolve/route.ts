@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { parse } from "dotenv";
 import { NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/lib/supabase";
 import {
@@ -21,6 +24,11 @@ type GoogleGeocodeError = {
     status?: string;
   };
 };
+
+const backendEnvPath = resolve(process.cwd(), "backend/.env");
+const backendGoogleMapsApiKey = existsSync(backendEnvPath)
+  ? parse(readFileSync(backendEnvPath)).GOOGLE_MAPS_API_KEY?.trim()
+  : undefined;
 
 function normalized(value: string) {
   return value.toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -56,7 +64,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Valid GPS coordinates are required." }, { status: 400 });
   }
 
-  const apiKey = process.env.GOOGLE_MAPS_API_KEY;
+  const apiKey = process.env.GOOGLE_MAPS_API_KEY?.trim() || backendGoogleMapsApiKey;
   if (!apiKey) {
     return NextResponse.json({ error: "Google Maps location lookup is not configured." }, { status: 503 });
   }
@@ -144,7 +152,10 @@ export async function POST(request: Request) {
     serviceLocation.latitude,
     serviceLocation.longitude,
   ) > 2_500) {
-    return NextResponse.json({ error: "Your location is outside the configured service areas." }, { status: 422 });
+    return NextResponse.json(
+      { error: "Your location is outside the configured service areas.", code: "OUTSIDE_SERVICE_AREA" },
+      { status: 422 },
+    );
   }
 
   return NextResponse.json({

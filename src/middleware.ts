@@ -6,13 +6,26 @@ export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   if (pathname.startsWith("/api/")) return NextResponse.next();
 
-  const isPublicHome = pathname === "/";
+  const isPublicPage = [
+    "/",
+    "/how-it-works",
+    "/how-it-works/",
+    "/terms",
+    "/terms/",
+    "/privacy",
+    "/privacy/",
+    "/faq",
+    "/faq/",
+    "/developers",
+    "/developers/",
+  ].includes(pathname);
   const isAuthPage = pathname === "/login" || pathname.startsWith("/login/")
-    || pathname === "/register" || pathname === "/auth/callback" || pathname === "/auth/reset-password";
+    || pathname === "/register" || pathname.startsWith("/register/")
+    || pathname === "/auth/callback" || pathname === "/auth/reset-password";
   const supabaseConfig = getSupabasePublicConfig();
 
   if (!supabaseConfig) {
-    if (isAuthPage || isPublicHome) return NextResponse.next();
+    if (isAuthPage || isPublicPage) return NextResponse.next();
     return NextResponse.redirect(new URL("/login?setup=required", request.url));
   }
 
@@ -31,7 +44,7 @@ export async function middleware(request: NextRequest) {
   });
 
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user && !isAuthPage && !isPublicHome) {
+  if (!user && !isAuthPage && !isPublicPage) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
 

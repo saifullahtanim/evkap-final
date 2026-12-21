@@ -48,22 +48,28 @@ export function distanceBetweenMeters(
   return 6_371_000 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
 }
 
+export function rankServiceLocationsByDistance(
+  latitude: number,
+  longitude: number,
+  locations: readonly ServiceLocation[],
+  maxDistanceMeters: number,
+) {
+  return locations
+    .map((location) => ({
+      location,
+      distanceMeters: distanceBetweenMeters(latitude, longitude, location.latitude, location.longitude),
+    }))
+    .filter((match) => match.distanceMeters <= maxDistanceMeters)
+    .sort((left, right) => left.distanceMeters - right.distanceMeters);
+}
+
 export function nearestServiceLocation(
   latitude: number,
   longitude: number,
   locations: readonly ServiceLocation[],
   maxDistanceMeters = 1_000,
 ): ServiceLocation | null {
-  let nearest: ServiceLocation | null = null;
-  let nearestDistance = Number.POSITIVE_INFINITY;
-  for (const location of locations) {
-    const distance = distanceBetweenMeters(latitude, longitude, location.latitude, location.longitude);
-    if (distance < nearestDistance) {
-      nearest = location;
-      nearestDistance = distance;
-    }
-  }
-  return nearestDistance <= maxDistanceMeters ? nearest : null;
+  return rankServiceLocationsByDistance(latitude, longitude, locations, maxDistanceMeters)[0]?.location ?? null;
 }
 
 export function estimateDhakaDemoFare(

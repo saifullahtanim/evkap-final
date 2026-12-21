@@ -3,10 +3,26 @@ export type DhakaRidePlaceOption = {
   areaName: string;
   label: string;
   query: string;
+  latitude?: number;
+  longitude?: number;
 };
 
-function createPlace(areaName: string, id: string, label: string, query: string): DhakaRidePlaceOption {
-  return { id, areaName, label, query };
+export const GREEN_UNIVERSITY_AREA_NAME = "Green University of Bangladesh";
+
+function createPlace(
+  areaName: string,
+  id: string,
+  label: string,
+  query: string,
+  coordinates?: [number, number],
+): DhakaRidePlaceOption {
+  return {
+    id,
+    areaName,
+    label,
+    query,
+    ...(coordinates ? { latitude: coordinates[0], longitude: coordinates[1] } : {}),
+  };
 }
 
 const bashundharaBlocks = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "P", "Q"];
@@ -86,6 +102,12 @@ export const DHAKA_RIDE_PLACES: DhakaRidePlaceOption[] = [
   createPlace("Niketan", "hatirjheel-connection", "Hatirjheel Gate", "Hatirjheel Niketan Gate"),
   createPlace("Niketan", "gulshan-1-connection", "Gulshan-1 Connector", "Gulshan 1 Niketan Gate"),
   createPlace("Niketan", "mohakhali-connection", "Mohakhali Connector", "Mohakhali Niketan Gate"),
+
+  createPlace(GREEN_UNIVERSITY_AREA_NAME, "gub-cricket-ground", "Green University Cricket Ground", "Green University Cricket Ground", [23.8302024, 90.5659139]),
+  createPlace(GREEN_UNIVERSITY_AREA_NAME, "gub-cafeteria", "Green University Cafeteria / Green Café", "Green University Cafeteria", [23.8282628, 90.5656024]),
+  createPlace(GREEN_UNIVERSITY_AREA_NAME, "gub-annex-building", "Green University Annex Building", "Green University Annex Building", [23.8284558, 90.5663686]),
+  createPlace(GREEN_UNIVERSITY_AREA_NAME, "gub-building-k", "Green University Building K", "Green University Building K", [23.8283753, 90.5659617]),
+  createPlace(GREEN_UNIVERSITY_AREA_NAME, "gub-bus-terminal", "GUB Bus Terminal", "Green University Bus Terminal", [23.8295819, 90.5671313]),
 ];
 
 export function getDhakaRidePlace(id: string) {

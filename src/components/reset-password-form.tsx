@@ -7,6 +7,7 @@ import { ArrowRight, Eye, EyeOff, KeyRound } from "lucide-react";
 import { AuthHeader } from "@/components/auth-header";
 import { useAuthLocale } from "@/components/auth-locale";
 import { ProjectLogo } from "@/components/project-logo";
+import { apiUrl } from "@/lib/api-client";
 import { getSupabaseBrowserClient, isSupabaseBrowserConfigured } from "@/lib/supabase-browser";
 import { isPasswordValid } from "@/lib/password-policy";
 
@@ -25,6 +26,7 @@ function ResetPasswordContent() {
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [passwordUpdated, setPasswordUpdated] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -66,9 +68,50 @@ function ResetPasswordContent() {
 
     setIsSubmitting(true);
     try {
-      const { error } = await getSupabaseBrowserClient().auth.updateUser({ password });
+      const supabase = getSupabaseBrowserClient();
+      const { error } = await supabase.auth.updateUser({ password });
       if (error) {
         setFeedback(t("Your password could not be updated. The reset link may have expired."));
+        return;
+      }
+
+      let requestCompletionFailed = false;
+      try {
+        const { data: userData, error: userError } = await supabase.auth.getUser();
+        if (userError || !userData.user) {
+          requestCompletionFailed = true;
+        } else {
+          const { data: profile, error: profileError } = await supabase
+            .from("profiles")
+            .select("role")
+            .eq("id", userData.user.id)
+            .maybeSingle();
+          if (profileError) {
+            requestCompletionFailed = true;
+          } else if (profile?.role === "SUPER_ADMIN") {
+            const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+            if (sessionError || !sessionData.session) {
+              requestCompletionFailed = true;
+            } else {
+              const response = await fetch(apiUrl("/api/auth/organization-password-reset"), {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${sessionData.session.access_token}`,
+                },
+                body: JSON.stringify({ action: "COMPLETE" }),
+              });
+              requestCompletionFailed = !response.ok;
+            }
+          }
+        }
+      } catch {
+        requestCompletionFailed = true;
+      }
+
+      if (requestCompletionFailed) {
+        setPasswordUpdated(true);
+        setFeedback(t("Your password was updated, but the approval record could not be closed. Contact an Organization admin."));
         return;
       }
       router.replace("/");
@@ -90,10 +133,10 @@ function ResetPasswordContent() {
           <p className="auth-intro">{t("Choose a new password for your EVkap account.")}</p>
 
           {feedback && (
-            <div className="auth-feedback auth-feedback-error" role="alert">{feedback}</div>
+            <div className={passwordUpdated ? "auth-feedback auth-feedback-success" : "auth-feedback auth-feedback-error"} role={passwordUpdated ? "status" : "alert"}>{feedback}</div>
           )}
 
-          {!isCheckingSession && hasRecoverySession && (
+          {!isCheckingSession && hasRecoverySession && !passwordUpdated && (
             <form className="auth-form" onSubmit={handleSubmit}>
               <label className="auth-field">
                 <span>{t("New password")}</span>
@@ -140,7 +183,7 @@ function ResetPasswordContent() {
             </form>
           )}
 
-          {!isCheckingSession && !hasRecoverySession && (
+          {!isCheckingSession && (!hasRecoverySession || passwordUpdated) && (
             <div className="auth-switch"><Link href="/login">{t("Back to sign in")}</Link></div>
           )}
         </section>

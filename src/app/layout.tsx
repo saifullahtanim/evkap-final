@@ -20,5 +20,13 @@ export const viewport: Viewport = {
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
-  return <html lang="en"><body><AuthLocaleProvider><BrandTransitionProvider>{children}</BrandTransitionProvider></AuthLocaleProvider></body></html>;
+  return (
+    <html lang="en">
+      <head>
+        <link rel="preconnect" href="https://maps.googleapis.com" />
+        <link rel="preconnect" href="https://maps.gstatic.com" crossOrigin="anonymous" />
+      </head>
+      <body><AuthLocaleProvider><BrandTransitionProvider>{children}</BrandTransitionProvider></AuthLocaleProvider></body>
+    </html>
+  );
 }

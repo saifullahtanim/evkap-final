@@ -17,6 +17,9 @@ export async function GET(request: NextRequest) {
   const roleParameter = request.nextUrl.searchParams.get("role");
   const role = isAccountRole(roleParameter) ? roleParameter : null;
   const code = request.nextUrl.searchParams.get("code");
+  if (role === "SUPER_ADMIN" && flow !== "recovery") {
+    return NextResponse.redirect(new URL("/login/organization?social=failed", request.url));
+  }
   const failurePath = flow === "recovery"
     ? "/login?reset=failed"
     : role ? `${roleLoginPath(role)}?social=failed` : "/login?social=failed";

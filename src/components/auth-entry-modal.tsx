@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ArrowRight, Building2, CarFront, ShieldCheck, UserRound, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Building2, CarFront, UserRound, X } from "lucide-react";
 import { useAuthLocale } from "@/components/auth-locale";
 import { startSocialAuth, type SocialProvider } from "@/lib/social-auth";
 import { isSupabaseBrowserConfigured } from "@/lib/supabase-browser";
@@ -13,7 +13,6 @@ const accountTypes = [
   { role: "PASSENGER", title: "Passenger", Icon: UserRound },
   { role: "DRIVER", title: "Driver", Icon: CarFront },
   { role: "COMMUNITY_ADMIN", title: "Community Admin", Icon: Building2 },
-  { role: "SUPER_ADMIN", title: "Super Admin", Icon: ShieldCheck },
 ] satisfies { role: AccountRole; title: string; Icon: typeof UserRound }[];
 
 type AuthEntryModalProps = { onClose: () => void };

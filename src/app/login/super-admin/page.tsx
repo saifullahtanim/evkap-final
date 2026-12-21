@@ -1,5 +1,5 @@
-import { AuthForm } from "@/components/auth-form";
+import { redirect } from "next/navigation";
 
 export default function SuperAdminLoginPage() {
-  return <AuthForm role="SUPER_ADMIN" />;
+  redirect("/login/organization");
 }

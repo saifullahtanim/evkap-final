@@ -3,29 +3,34 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Building2, CarFront, KeyRound, Mail, ShieldCheck, UserRound } from "lucide-react";
+import { ArrowRight, Building2, CarFront, KeyRound, Mail, UserRound } from "lucide-react";
+import type { TurnstileInstance } from "@marsidev/react-turnstile";
 import { AuthHeader } from "@/components/auth-header";
+import { AuthCaptcha } from "@/components/auth-captcha";
 import { useAuthLocale } from "@/components/auth-locale";
 import { ProjectLogo } from "@/components/project-logo";
+import { OrganizationPasskeyInput, useOrganizationPasskeyValidation } from "@/components/organization-passkey-input";
 import { apiUrl } from "@/lib/api-client";
 import { getSupabaseBrowserClient, isSupabaseBrowserConfigured } from "@/lib/supabase-browser";
 import { isPasswordValid } from "@/lib/password-policy";
 import type { AccountRole } from "@/lib/account";
 import { SocialAuthButtons } from "@/components/social-auth-buttons";
 
-const roleLabels: Record<AccountRole, string> = {
+type RegistrationRole = AccountRole;
+type PublicRegistrationRole = Exclude<RegistrationRole, "SUPER_ADMIN">;
+
+const roleLabels: Record<RegistrationRole, string> = {
   PASSENGER: "Passenger",
   DRIVER: "Driver",
   COMMUNITY_ADMIN: "Community Admin",
-  SUPER_ADMIN: "Super Admin",
+  SUPER_ADMIN: "Organization",
 };
 
 const accountChoices = [
   { role: "PASSENGER", description: "Book and manage your rides", Icon: UserRound },
   { role: "DRIVER", description: "Manage shifts and ride requests", Icon: CarFront },
   { role: "COMMUNITY_ADMIN", description: "Manage a community fleet", Icon: Building2 },
-  { role: "SUPER_ADMIN", description: "Manage the EVkap network", Icon: ShieldCheck },
-] satisfies { role: AccountRole; description: string; Icon: typeof UserRound }[];
+] satisfies { role: PublicRegistrationRole; description: string; Icon: typeof UserRound }[];
 
 type ApiResponse = {
   error?: string;
@@ -35,23 +40,27 @@ type ApiResponse = {
 type RegistrationProfile = {
   email: string;
   fullName: string;
-  requestedRole: AccountRole;
-  superAdminCode?: string;
+  requestedRole: RegistrationRole;
+  organizationPasskey?: string;
 };
 
-export function RegistrationForm() {
+export function RegistrationForm({ role: fixedRole }: { role?: AccountRole }) {
   const { t } = useAuthLocale();
   const router = useRouter();
   const configured = isSupabaseBrowserConfigured();
-  const [selectedRole, setSelectedRole] = useState<AccountRole | null>(null);
+  const [selectedRole, setSelectedRole] = useState<RegistrationRole | null>(fixedRole ?? null);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [superAdminCode, setSuperAdminCode] = useState(["", "", "", "", "", ""]);
-  const superAdminCodeValue = superAdminCode.join("");
-  const [superAdminCodeStatus, setSuperAdminCodeStatus] = useState<"idle" | "checking" | "valid" | "invalid" | "error">("idle");
-  const [verifiedSuperAdminCode, setVerifiedSuperAdminCode] = useState("");
+  const [organizationPasskey, setOrganizationPasskey] = useState("");
+  const [organizationPasskeyInvalid, setOrganizationPasskeyInvalid] = useState(false);
+  const organizationPasskeyValidation = useOrganizationPasskeyValidation(organizationPasskey);
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaFeedback, setCaptchaFeedback] = useState("");
+  const [existingAccountSignIn, setExistingAccountSignIn] = useState(false);
+  const captchaSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ?? "";
+  const captchaRef = useRef<TurnstileInstance>(null);
   const [step, setStep] = useState<"details" | "verification" | "complete">("details");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -59,41 +68,14 @@ export function RegistrationForm() {
   const [verificationCode, setVerificationCode] = useState("");
   const [socialRegistration, setSocialRegistration] = useState(false);
   const [verificationNotice, setVerificationNotice] = useState("");
+  const [showResendCaptcha, setShowResendCaptcha] = useState(false);
   const socialRegistrationStarted = useRef(false);
-  const registrationOtpInputs = useRef<(HTMLInputElement | null)[]>([]);
 
-  useEffect(() => {
-    if (selectedRole !== "SUPER_ADMIN" || superAdminCodeValue.length !== 6) {
-      setSuperAdminCodeStatus("idle");
-      return;
-    }
-
-    const controller = new AbortController();
-    setSuperAdminCodeStatus("checking");
-    const timer = window.setTimeout(() => {
-      void fetch(apiUrl("/api/auth/verify-super-admin-code"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: superAdminCodeValue }),
-        signal: controller.signal,
-      }).then((response) => {
-        if (!controller.signal.aborted) {
-          if (response.ok) setVerifiedSuperAdminCode(superAdminCodeValue);
-          setSuperAdminCodeStatus(response.ok ? "valid" : response.status === 403 ? "invalid" : "error");
-        }
-      }).catch((error: unknown) => {
-        if (!controller.signal.aborted) {
-          console.error("Could not verify the Super Admin setup code.", error);
-          setSuperAdminCodeStatus("error");
-        }
-      });
-    }, 180);
-
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [selectedRole, superAdminCodeValue]);
+  function resetCaptcha() {
+    setCaptchaToken("");
+    setCaptchaFeedback("");
+    captchaRef.current?.reset();
+  }
 
   const submitProfile = useCallback(async (accessToken: string, registration: RegistrationProfile) => {
     const response = await fetch(apiUrl("/api/auth/register-profile"), {
@@ -106,15 +88,21 @@ export function RegistrationForm() {
         email: registration.email,
         fullName: registration.fullName,
         requestedRole: registration.requestedRole,
-        superAdminCode: registration.superAdminCode,
+        organizationPasskey: registration.organizationPasskey,
       }),
     });
     const result = await response.json() as ApiResponse;
     if (!response.ok) {
+      if (registration.requestedRole === "SUPER_ADMIN" && response.status === 403 && result.error === "The organization passkey was not accepted.") {
+        setOrganizationPasskeyInvalid(true);
+        setFeedback("");
+        return;
+      }
       setFeedback(t(result.error ?? "Your account could not be created. Please try again."));
       return;
     }
 
+    setOrganizationPasskeyInvalid(false);
     if (result.approvalRequired) {
       const { error: signOutError } = await getSupabaseBrowserClient().auth.signOut();
       if (signOutError) {
@@ -143,7 +131,7 @@ export function RegistrationForm() {
     }
 
     socialRegistrationStarted.current = true;
-    const role = requestedRole as AccountRole;
+    const role = requestedRole as RegistrationRole;
     setSelectedRole(role);
     void (async () => {
       try {
@@ -162,7 +150,7 @@ export function RegistrationForm() {
         setEmail(registration.email);
         setSocialRegistration(true);
 
-        if (registration.email && registration.fullName.length >= 2 && role !== "SUPER_ADMIN") {
+        if (registration.email && registration.fullName.length >= 2) {
           setIsSubmitting(true);
           try {
             await submitProfile(data.session.access_token, registration);
@@ -184,22 +172,28 @@ export function RegistrationForm() {
       setFeedback(t("Enter a valid full name and email address."));
       return;
     }
-    if (selectedRole === "SUPER_ADMIN") {
-      if (superAdminCodeValue.length !== 6) {
-        setFeedback(t("Enter the Super Admin setup code."));
-        return;
-      }
-      if (superAdminCodeStatus !== "valid" || verifiedSuperAdminCode !== superAdminCodeValue) {
-        setFeedback(t(superAdminCodeStatus === "invalid" ? "The Super Admin setup code is invalid." : "Verify the setup code before creating your account."));
-        return;
-      }
-    }
     if (!socialRegistration && !isPasswordValid(password)) {
       setFeedback(t("Choose a password with at least 6 characters."));
       return;
     }
+    if (selectedRole === "SUPER_ADMIN" && (organizationPasskeyInvalid || organizationPasskeyValidation.status !== "valid")) {
+      setFeedback(organizationPasskeyValidation.message ?? t(
+        organizationPasskeyInvalid || organizationPasskeyValidation.status === "invalid"
+          ? "Incorrect setup code"
+          : "Verify the organization setup code to continue.",
+      ));
+      return;
+    }
     if (!socialRegistration && password !== confirmPassword) {
       setFeedback(t("Passwords do not match."));
+      return;
+    }
+    if (!socialRegistration && !captchaSiteKey) {
+      setFeedback(t("CAPTCHA is not configured. Add the Turnstile site key to .env.local."));
+      return;
+    }
+    if (!socialRegistration && !captchaToken) {
+      setFeedback(t("Complete the CAPTCHA to continue."));
       return;
     }
     setIsSubmitting(true);
@@ -227,34 +221,47 @@ export function RegistrationForm() {
       }
 
       if (!session) {
-        const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
-          email: email.trim().toLowerCase(),
-          password,
-          options: { data: { full_name: fullName.trim(), requested_role: selectedRole } },
-        });
-        if (signUpError) {
-          const accountAlreadyExists = signUpError.code === "user_already_exists"
-            || /already (registered|exists)/i.test(signUpError.message);
-          if (!accountAlreadyExists) {
-            setFeedback(t("Your account could not be created. Please try again."));
-            return;
-          }
-
+        if (existingAccountSignIn) {
           const { data: existingAccountData, error: existingAccountError } = await supabase.auth.signInWithPassword({
             email: email.trim().toLowerCase(),
             password,
+            options: { captchaToken },
           });
-          if (existingAccountError) {
+          if (existingAccountError || !existingAccountData.session) {
             setFeedback(t("This email already has an account. Enter its existing password to continue with the selected role."));
             return;
           }
           session = existingAccountData.session;
+          setExistingAccountSignIn(false);
         } else {
-          session = signUpData.session;
-          if (!session) {
-            setStep("verification");
-            setFeedback(t("A verification code has been sent to your email address."));
+          const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
+            email: email.trim().toLowerCase(),
+            password,
+            options: {
+              captchaToken,
+              data: { full_name: fullName.trim(), requested_role: selectedRole },
+            },
+          });
+          if (signUpError) {
+            const accountAlreadyExists = signUpError.code === "user_already_exists"
+              || /already (registered|exists)/i.test(signUpError.message);
+            if (accountAlreadyExists) {
+              setExistingAccountSignIn(true);
+              setFeedback(t("That email already has an account. Complete the CAPTCHA and submit again to continue."));
+              return;
+            }
+
+            setFeedback(t(signUpError.message.toLowerCase().includes("captcha")
+              ? "CAPTCHA verification failed. Please try again."
+              : "Your account could not be created. Please try again."));
             return;
+          } else {
+            session = signUpData.session;
+            if (!session) {
+              setStep("verification");
+              setFeedback(t("A verification code has been sent to your email address."));
+              return;
+            }
           }
         }
       }
@@ -268,12 +275,13 @@ export function RegistrationForm() {
         email: email.trim().toLowerCase(),
         fullName: fullName.trim(),
         requestedRole: selectedRole,
-        superAdminCode: selectedRole === "SUPER_ADMIN" ? superAdminCodeValue : undefined,
+        organizationPasskey: selectedRole === "SUPER_ADMIN" ? organizationPasskey.replace(/\D/g, "") : undefined,
       });
     } catch {
       setFeedback(t("Your account could not be created. Please try again."));
     } finally {
       setIsSubmitting(false);
+      if (!socialRegistration) resetCaptcha();
     }
   }
 
@@ -301,7 +309,7 @@ export function RegistrationForm() {
         email: email.trim().toLowerCase(),
         fullName: fullName.trim(),
         requestedRole: selectedRole,
-        superAdminCode: selectedRole === "SUPER_ADMIN" ? superAdminCodeValue : undefined,
+        organizationPasskey: selectedRole === "SUPER_ADMIN" ? organizationPasskey.replace(/\D/g, "") : undefined,
       });
     } catch {
       setFeedback(t("Your account could not be created. Please try again."));
@@ -313,11 +321,21 @@ export function RegistrationForm() {
   async function handleResendCode() {
     setFeedback("");
     setVerificationNotice("");
+    if (!captchaSiteKey) {
+      setFeedback(t("CAPTCHA is not configured. Add the Turnstile site key to .env.local."));
+      return;
+    }
+    if (!captchaToken) {
+      setShowResendCaptcha(true);
+      setFeedback(t("Complete the CAPTCHA to resend the code."));
+      return;
+    }
     setIsSubmitting(true);
     try {
       const { error } = await getSupabaseBrowserClient().auth.resend({
         type: "signup",
         email: email.trim().toLowerCase(),
+        options: { captchaToken },
       });
       if (error) {
         setFeedback(t("A new verification code could not be sent. Please wait and try again."));
@@ -329,6 +347,7 @@ export function RegistrationForm() {
       setFeedback(t("A new verification code could not be sent. Please wait and try again."));
     } finally {
       setIsSubmitting(false);
+      resetCaptcha();
     }
   }
 
@@ -340,7 +359,7 @@ export function RegistrationForm() {
       <AuthHeader />
       <div className="auth-layout">
         <section className="auth-card registration-card">
-          <div className="auth-kicker"><span /> {t("Create your EVkap account")}</div>
+          <div className="auth-kicker"><span /> {t(fixedRole === "SUPER_ADMIN" ? "Create your Organization account" : "Create your EVkap account")}</div>
           {selectedRole && (
             <ol aria-label={t("Registration progress")} className="registration-progress">
               {[
@@ -384,7 +403,7 @@ export function RegistrationForm() {
             <>
               <div className="registration-role-heading">
                 <h1>{roleName}</h1>
-                {step === "details" && (
+                {step === "details" && fixedRole !== "SUPER_ADMIN" && (
                   <button className="registration-change-role" onClick={() => { setSelectedRole(null); setFeedback(""); }} type="button">
                     {t("Change account type")}
                   </button>
@@ -396,7 +415,7 @@ export function RegistrationForm() {
                   : t("Register for this workspace")}
               </p>
 
-              {step === "details" && <SocialAuthButtons flow="register" onError={setFeedback} role={selectedRole} />}
+              {step === "details" && selectedRole !== "SUPER_ADMIN" && <SocialAuthButtons flow="register" onError={setFeedback} role={selectedRole} />}
 
               {step === "complete" ? (
                 <div className="registration-complete" role="status">
@@ -404,7 +423,7 @@ export function RegistrationForm() {
                   <p>{approvalRequired
                     ? t("An administrator must approve this workspace request before it becomes active.")
                     : t("Your account has been created.")}</p>
-                  <Link className="auth-submit registration-link-button" href={approvalRequired ? `/login/${selectedRole.toLowerCase().replaceAll("_", "-")}` : "/login"}>
+                  <Link className="auth-submit registration-link-button" href={approvalRequired ? `/login/${selectedRole.toLowerCase().replaceAll("_", "-")}` : selectedRole === "SUPER_ADMIN" ? "/login/organization" : "/login"}>
                     {t("Sign in")} <ArrowRight size={16} />
                   </Link>
                 </div>
@@ -415,10 +434,22 @@ export function RegistrationForm() {
                     <span>{t("Email verification code")}</span>
                     <span className="auth-input-wrap"><Mail size={17} /><input autoComplete="one-time-code" inputMode="numeric" maxLength={8} onChange={(event) => setVerificationCode(event.target.value)} required value={verificationCode} /></span>
                   </label>
+                  {showResendCaptcha && (
+                    <AuthCaptcha
+                      ref={captchaRef}
+                      siteKey={captchaSiteKey}
+                      token={captchaToken}
+                      feedback={captchaFeedback}
+                      instruction="Complete the CAPTCHA to resend the code."
+                      completedMessage="CAPTCHA completed. Resend the code when ready."
+                      onTokenChange={setCaptchaToken}
+                      onFeedbackChange={setCaptchaFeedback}
+                    />
+                  )}
                   <button className="auth-submit" disabled={!configured || isSubmitting} type="submit">
                     {isSubmitting ? t("Verifying…") : t("Verify email")} {!isSubmitting && <ArrowRight size={17} />}
                   </button>
-                  <button className="registration-resend" disabled={isSubmitting} onClick={() => void handleResendCode()} type="button">{t("Resend code")}</button>
+                  <button className="registration-resend" disabled={isSubmitting || !captchaSiteKey} onClick={() => void handleResendCode()} type="button">{t("Resend code")}</button>
                 </form>
               ) : (
                 <form className="auth-form" onSubmit={handleRegister}>
@@ -428,8 +459,21 @@ export function RegistrationForm() {
                   </label>
                   <label className="auth-field">
                     <span>{t("Email address")}</span>
-                    <span className="auth-input-wrap"><Mail size={17} /><input autoComplete="email" onChange={(event) => setEmail(event.target.value)} required type="email" value={email} /></span>
+                    <span className="auth-input-wrap"><Mail size={17} /><input autoComplete="email" onChange={(event) => { setEmail(event.target.value); setExistingAccountSignIn(false); }} required type="email" value={email} /></span>
                   </label>
+                  {selectedRole === "SUPER_ADMIN" && (
+                    <OrganizationPasskeyInput
+                      invalid={organizationPasskeyInvalid}
+                      onChange={(value) => {
+                        setOrganizationPasskey(value);
+                        setOrganizationPasskeyInvalid(false);
+                        setFeedback("");
+                      }}
+                      status={organizationPasskeyValidation.status}
+                      statusMessage={organizationPasskeyValidation.message}
+                      value={organizationPasskey}
+                    />
+                  )}
                   {!socialRegistration && <label className="auth-field">
                     <span>{t("Password")}</span>
                     <span className="auth-input-wrap"><KeyRound size={17} /><input autoComplete="new-password" maxLength={72} minLength={6} onChange={(event) => setPassword(event.target.value)} required type="password" value={password} /></span>
@@ -438,70 +482,20 @@ export function RegistrationForm() {
                     <span>{t("Confirm password")}</span>
                     <span className="auth-input-wrap"><KeyRound size={17} /><input autoComplete="new-password" maxLength={72} minLength={6} onChange={(event) => setConfirmPassword(event.target.value)} required type="password" value={confirmPassword} /></span>
                   </label>}
-                  {!socialRegistration && <p className="registration-password-note">{t("Use at least 6 characters.")}</p>}
-                  {selectedRole === "SUPER_ADMIN" && (
-                    <section
-                      className={`super-admin-passkey-panel${superAdminCodeStatus === "valid" && verifiedSuperAdminCode === superAdminCodeValue ? " is-valid" : ""}${superAdminCodeStatus === "invalid" || superAdminCodeStatus === "error" ? " is-invalid" : ""}`}
-                      aria-labelledby="super-admin-passkey-heading"
-                    >
-                      <div className="super-admin-passkey-heading">
-                        <span className="super-admin-passkey-icon"><ShieldCheck size={18} /></span>
-                        <span className="super-admin-passkey-copy">
-                          <strong id="super-admin-passkey-heading">{t("Protected Super Admin setup")}</strong>
-                          <small>{t("This setup code activates your Super Admin account.")}</small>
-                        </span>
-                        <span className="super-admin-passkey-required">{t("Required")}</span>
-                      </div>
-                      <label className="auth-field">
-                        <span>{t("Super Admin setup code")}</span>
-                        <div className="super-admin-otp" role="group" aria-label={t("6-digit Super Admin setup code")}>
-                          {Array.from({ length: 6 }, (_, index) => (
-                            <input
-                              aria-label={t("Digit")}
-                              autoComplete={index === 0 ? "one-time-code" : "off"}
-                              className="super-admin-otp-input"
-                              inputMode="numeric"
-                              key={index}
-                              maxLength={1}
-                              onChange={(event) => {
-                                const digit = event.target.value.replace(/\D/g, "").slice(-1);
-                                setSuperAdminCode((current) => current.map((value, digitIndex) => digitIndex === index ? digit : value));
-                                if (digit && index < 5) registrationOtpInputs.current[index + 1]?.focus();
-                              }}
-                              onKeyDown={(event) => {
-                                if (event.key === "Backspace" && index > 0 && !superAdminCode[index]) {
-                                  registrationOtpInputs.current[index - 1]?.focus();
-                                }
-                              }}
-                              onPaste={(event) => {
-                                event.preventDefault();
-                                const digits = event.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
-                                setSuperAdminCode(Array.from({ length: 6 }, (_, digitIndex) => digits[digitIndex] ?? ""));
-                                registrationOtpInputs.current[Math.min(digits.length, 5)]?.focus();
-                              }}
-                              ref={(element) => { registrationOtpInputs.current[index] = element; }}
-                              type="text"
-                              value={superAdminCode[index] ?? ""}
-                            />
-                          ))}
-                        </div>
-                      </label>
-                      <p className={`super-admin-code-status is-${superAdminCodeStatus === "valid" && verifiedSuperAdminCode !== superAdminCodeValue ? "checking" : superAdminCodeStatus}`} aria-live="polite">
-                        {t(superAdminCodeStatus === "valid" && verifiedSuperAdminCode !== superAdminCodeValue ? "Checking setup code…" : superAdminCodeStatus === "checking"
-                          ? "Checking setup code…"
-                          : superAdminCodeStatus === "valid"
-                            ? "Setup code verified"
-                            : superAdminCodeStatus === "invalid"
-                              ? "Incorrect setup code"
-                              : superAdminCodeStatus === "error"
-                                ? "Could not verify the code. Check your connection and try again."
-                                : "Enter the 6-digit Super Admin setup code.")}
-                      </p>
-                    </section>
+                  {!socialRegistration && (
+                    <AuthCaptcha
+                      ref={captchaRef}
+                      siteKey={captchaSiteKey}
+                      token={captchaToken}
+                      feedback={captchaFeedback}
+                      onTokenChange={setCaptchaToken}
+                      onFeedbackChange={setCaptchaFeedback}
+                    />
                   )}
+                  {!socialRegistration && <p className="registration-password-note">{t("Use at least 6 characters.")}</p>}
                   <button
                     className="auth-submit"
-                    disabled={!configured || isSubmitting || (selectedRole === "SUPER_ADMIN" && (superAdminCodeStatus !== "valid" || verifiedSuperAdminCode !== superAdminCodeValue))}
+                    disabled={!configured || isSubmitting || (!socialRegistration && (!captchaSiteKey || !captchaToken)) || (selectedRole === "SUPER_ADMIN" && (organizationPasskeyInvalid || organizationPasskeyValidation.status !== "valid"))}
                     type="submit"
                   >
                     {isSubmitting ? t("Creating account…") : t(socialRegistration ? "Continue" : "Create account")}
@@ -520,7 +514,7 @@ export function RegistrationForm() {
               )}
               {step !== "complete" && (
                 <div className="auth-switch">
-                  <span>{t("Already have an account?")} <Link href={`/login/${selectedRole.toLowerCase().replaceAll("_", "-")}`}>{t("Log in")}</Link></span>
+                  <span>{t("Already have an account?")} <Link href={selectedRole === "SUPER_ADMIN" ? "/login/organization" : `/login/${selectedRole.toLowerCase().replaceAll("_", "-")}`}>{t("Log in")}</Link></span>
                 </div>
               )}
             </>

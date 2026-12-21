@@ -3,13 +3,16 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Building2, CarFront, Eye, EyeOff, KeyRound, Mail, ShieldCheck, UserRound } from "lucide-react";
+import { ArrowRight, Building2, CarFront, Eye, EyeOff, KeyRound, Mail, UserRound } from "lucide-react";
+import type { TurnstileInstance } from "@marsidev/react-turnstile";
 import type { AccountRole } from "@/lib/account";
+import { AuthCaptcha } from "@/components/auth-captcha";
 import { getSupabaseBrowserClient, isSupabaseBrowserConfigured } from "@/lib/supabase-browser";
 import { AuthHeader } from "@/components/auth-header";
 import { useAuthLocale } from "@/components/auth-locale";
 import { useBrandTransition } from "@/components/brand-transition";
 import { ProjectLogo } from "@/components/project-logo";
+import { OrganizationPasskeyInput, useOrganizationPasskeyValidation } from "@/components/organization-passkey-input";
 import { SocialAuthButtons } from "@/components/social-auth-buttons";
 import { apiUrl } from "@/lib/api-client";
 
@@ -17,68 +20,44 @@ const roleLabels: Record<AccountRole, string> = {
   PASSENGER: "Passenger",
   DRIVER: "Driver",
   COMMUNITY_ADMIN: "Community Admin",
-  SUPER_ADMIN: "Super Admin",
+  SUPER_ADMIN: "Organization",
 };
 
 const accountRoles = [
   { role: "PASSENGER", title: "Passenger", Icon: UserRound },
   { role: "DRIVER", title: "Driver", Icon: CarFront },
   { role: "COMMUNITY_ADMIN", title: "Community Admin", Icon: Building2 },
-  { role: "SUPER_ADMIN", title: "Super Admin", Icon: ShieldCheck },
 ] satisfies { role: AccountRole; title: string; Icon: typeof UserRound }[];
 
 export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
   const { t } = useAuthLocale();
-  const { showTransition } = useBrandTransition();
+  const { showWorkspaceLoading, hideWorkspaceLoading } = useBrandTransition();
   const router = useRouter();
   const configured = isSupabaseBrowserConfigured();
   const [selectedRole, setSelectedRole] = useState<AccountRole | null>(fixedRole ?? null);
   const role = fixedRole ?? selectedRole;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [organizationPasskey, setOrganizationPasskey] = useState("");
+  const [organizationPasskeyInvalid, setOrganizationPasskeyInvalid] = useState(false);
+  const organizationPasskeyValidation = useOrganizationPasskeyValidation(organizationPasskey);
   const [showPassword, setShowPassword] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaFeedback, setCaptchaFeedback] = useState("");
+  const captchaSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ?? "";
+  const captchaRef = useRef<TurnstileInstance>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResettingPassword, setIsResettingPassword] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   const [feedback, setFeedback] = useState("");
-  const [superAdminCode, setSuperAdminCode] = useState(["", "", "", "", "", ""]);
-  const superAdminCodeValue = superAdminCode.join("");
-  const [superAdminCodeStatus, setSuperAdminCodeStatus] = useState<"idle" | "checking" | "valid" | "invalid" | "error">("idle");
-  const [verifiedSuperAdminCode, setVerifiedSuperAdminCode] = useState("");
-  const otpInputs = useRef<(HTMLInputElement | null)[]>([]);
+  const [feedbackIsSuccess, setFeedbackIsSuccess] = useState(false);
+  const [organizationResetRequested, setOrganizationResetRequested] = useState(false);
 
-  useEffect(() => {
-    if (role !== "SUPER_ADMIN" || isResettingPassword || superAdminCodeValue.length !== 6) {
-      setSuperAdminCodeStatus("idle");
-      return;
-    }
-
-    const controller = new AbortController();
-    setSuperAdminCodeStatus("checking");
-    const timer = window.setTimeout(() => {
-      void fetch(apiUrl("/api/auth/verify-super-admin-code"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: superAdminCodeValue }),
-        signal: controller.signal,
-      }).then((response) => {
-        if (!controller.signal.aborted) {
-          if (response.ok) setVerifiedSuperAdminCode(superAdminCodeValue);
-          setSuperAdminCodeStatus(response.ok ? "valid" : response.status === 403 ? "invalid" : "error");
-        }
-      }).catch((error: unknown) => {
-        if (!controller.signal.aborted) {
-          console.error("Could not verify the Super Admin setup code.", error);
-          setSuperAdminCodeStatus("error");
-        }
-      });
-    }, 180);
-
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [isResettingPassword, role, superAdminCodeValue]);
+  function resetCaptcha() {
+    setCaptchaToken("");
+    setCaptchaFeedback("");
+    captchaRef.current?.reset();
+  }
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -92,6 +71,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFeedback("");
+    setFeedbackIsSuccess(false);
 
     if (!configured) {
       setFeedback(t("Sign-in is not configured. Add the Supabase URL and public key to .env.local."));
@@ -102,43 +82,87 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
       setFeedback(t("Choose your account type to continue."));
       return;
     }
-    if (!isResettingPassword && role === "SUPER_ADMIN" && superAdminCodeValue.length !== 6) {
-      setFeedback(t("Enter the 6-digit Super Admin setup code."));
+    if (role === "SUPER_ADMIN" && organizationPasskey.replace(/\D/g, "").length !== 6) {
+      setFeedback(t("Enter all 6 digits to continue."));
       return;
     }
-    if (!isResettingPassword && role === "SUPER_ADMIN" && (superAdminCodeStatus !== "valid" || verifiedSuperAdminCode !== superAdminCodeValue)) {
-      setFeedback(t(superAdminCodeStatus === "invalid" ? "The Super Admin setup code is invalid." : "Verify the setup code before signing in."));
+    if (role === "SUPER_ADMIN" && (organizationPasskeyInvalid || organizationPasskeyValidation.status !== "valid")) {
+      setFeedback(organizationPasskeyValidation.message ?? t(
+        organizationPasskeyInvalid || organizationPasskeyValidation.status === "invalid"
+          ? "Incorrect setup code"
+          : "Verify the organization setup code to continue.",
+      ));
+      return;
+    }
+    if (!captchaSiteKey) {
+      setFeedback(t("CAPTCHA is not configured. Add the Turnstile site key to .env.local."));
+      return;
+    }
+    if (!captchaToken) {
+      setFeedback(t("Complete the CAPTCHA to continue."));
       return;
     }
 
     setIsSubmitting(true);
+    let organizationSessionNeedsCleanup = false;
+    let redirectingToDashboard = false;
     try {
+      if (!isResettingPassword) showWorkspaceLoading();
       const supabase = getSupabaseBrowserClient();
       if (isResettingPassword) {
+        if (fixedRole === "SUPER_ADMIN") {
+          const action = organizationResetRequested ? "STATUS" : "REQUEST";
+          const requestResponse = await fetch(apiUrl("/api/auth/organization-password-reset"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action,
+              email: email.trim().toLowerCase(),
+              captchaToken,
+              organizationPasskey: organizationPasskey.replace(/\D/g, ""),
+            }),
+          });
+          const requestResult = await requestResponse.json() as { error?: string; requestReceived?: boolean; status?: string };
+          if (!requestResponse.ok) {
+            if (requestResponse.status === 403 && requestResult.error === "The organization passkey was not accepted.") {
+              setOrganizationPasskeyInvalid(true);
+            } else {
+              setFeedback(t(requestResult.error ?? "The password reset request could not be completed."));
+            }
+            return;
+          }
+          if (action === "REQUEST") {
+            setOrganizationResetRequested(true);
+            setFeedback(t("Your request was sent. After approval, complete CAPTCHA and check approval here to receive a secure reset link."));
+            setFeedbackIsSuccess(true);
+            return;
+          }
+          if (requestResult.status === "REJECTED") {
+            setOrganizationResetRequested(false);
+            setFeedback(t("Your password reset request was declined. Contact an Organization admin."));
+            return;
+          }
+          if (requestResult.status !== "APPROVED") {
+            setFeedback(t("Your request is waiting for Organization admin approval."));
+            setFeedbackIsSuccess(true);
+            return;
+          }
+        }
+
         const callbackUrl = new URL("/auth/callback", window.location.origin);
         callbackUrl.searchParams.set("flow", "recovery");
         const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
           redirectTo: callbackUrl.toString(),
+          captchaToken,
         });
         if (error) {
           setFeedback(t("A password reset email could not be sent. Check the email address and try again."));
           return;
         }
         setResetSent(true);
+        setFeedbackIsSuccess(true);
         setFeedback(t("If an account exists for that email, a password reset email has been sent."));
         return;
-      }
-
-      if (role === "SUPER_ADMIN") {
-        const codeResponse = await fetch(apiUrl("/api/auth/verify-super-admin-code"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code: superAdminCodeValue }),
-        });
-        if (!codeResponse.ok) {
-          setFeedback(t("The Super Admin setup code is invalid."));
-          return;
-        }
       }
 
       if (!role) {
@@ -149,11 +173,15 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
       const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
+        options: { captchaToken },
       });
       if (signInError || !signInData.user) {
-        setFeedback(t("Those sign-in details were not accepted. Check them and try again."));
+        setFeedback(t(signInError?.message.toLowerCase().includes("captcha")
+          ? "CAPTCHA verification failed. Please try again."
+          : "Those sign-in details were not accepted. Check them and try again."));
         return;
       }
+      organizationSessionNeedsCleanup = role === "SUPER_ADMIN";
 
       const { data: profile, error: profileError } = await supabase
         .from("profiles")
@@ -168,6 +196,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
           setFeedback(t("This account cannot use this sign-in page, and the session could not be cleared. Close this tab and try again."));
           return;
         }
+        organizationSessionNeedsCleanup = false;
         setFeedback(
           profileError || !profile
             ? t("This account does not have an active EVkap profile. Contact your administrator.")
@@ -176,15 +205,57 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
         return;
       }
 
-      const transition = showTransition(300);
+      if (role === "SUPER_ADMIN") {
+        const passkeyResponse = await fetch(apiUrl("/api/auth/verify-organization-passkey"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${signInData.session?.access_token ?? ""}`,
+          },
+          body: JSON.stringify({ organizationPasskey: organizationPasskey.trim() }),
+        });
+        const passkeyResult = await passkeyResponse.json() as { error?: string };
+        if (!passkeyResponse.ok) {
+          const { error: signOutError } = await supabase.auth.signOut();
+          if (signOutError) {
+            setFeedback(t("The organization passkey was not accepted, and the session could not be cleared. Close this tab and try again."));
+            return;
+          }
+          organizationSessionNeedsCleanup = false;
+          if (passkeyResponse.status === 403 && passkeyResult.error === "The organization passkey was not accepted.") {
+            setOrganizationPasskeyInvalid(true);
+          } else {
+            setFeedback(t(passkeyResult.error ?? "The organization passkey was not accepted."));
+          }
+          return;
+        }
+        setOrganizationPasskeyInvalid(false);
+        organizationSessionNeedsCleanup = false;
+      }
+
+      window.sessionStorage.removeItem(`evkap-area-welcome-completed:${signInData.user.id}`);
+      redirectingToDashboard = true;
       router.replace("/");
-      await transition;
     } catch (error) {
+      if (organizationSessionNeedsCleanup) {
+        try {
+          const { error: signOutError } = await getSupabaseBrowserClient().auth.signOut();
+          if (signOutError) {
+            setFeedback(t("The organization sign-in could not be verified, and the session could not be cleared. Close this tab and try again."));
+            return;
+          }
+        } catch {
+          setFeedback(t("The organization sign-in could not be verified, and the session could not be cleared. Close this tab and try again."));
+          return;
+        }
+      }
       setFeedback(error instanceof Error && t(error.message) !== error.message
         ? t(error.message)
         : t("Something went wrong. Please try again."));
     } finally {
+      if (!redirectingToDashboard) hideWorkspaceLoading();
       setIsSubmitting(false);
+      resetCaptcha();
     }
   }
 
@@ -197,7 +268,9 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
           <div className="auth-kicker"><span /> {t(!isResettingPassword && role ? `${roleLabels[role].toUpperCase()} WORKSPACE` : "EVKAP ACCOUNT")}</div>
           <h1>{t(isResettingPassword ? "Reset your password" : role ? `${roleLabels[role]} sign in` : "Log in to your EVkap account")}</h1>
           <p className="auth-intro">{t(isResettingPassword
-            ? "Enter the email address linked to your EVkap account and we will send a reset link."
+            ? fixedRole === "SUPER_ADMIN"
+              ? "Enter your Organization email and setup code. An admin must approve the request before a secure reset link is sent."
+              : "Enter the email address linked to your EVkap account and we will send a reset link."
             : role
             ? `Sign in with the account assigned to your ${roleLabels[role]} workspace.`
             : "Select your account type, then sign in to your EVkap workspace.")}</p>
@@ -210,7 +283,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
             </div>
           )}
           {feedback && (
-            <div className={resetSent ? "auth-feedback auth-feedback-success" : "auth-feedback auth-feedback-error"} role={resetSent ? "status" : "alert"}>
+            <div className={feedbackIsSuccess ? "auth-feedback auth-feedback-success" : "auth-feedback auth-feedback-error"} role={feedbackIsSuccess ? "status" : "alert"}>
               {feedback}
             </div>
           )}
@@ -235,66 +308,11 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
             </fieldset>
           )}
 
-          {role && !isResettingPassword && role === "SUPER_ADMIN" && (
-            <section
-              className={`super-admin-login-code${superAdminCodeStatus === "valid" && verifiedSuperAdminCode === superAdminCodeValue ? " is-valid" : ""}${superAdminCodeStatus === "invalid" || superAdminCodeStatus === "error" ? " is-invalid" : ""}`}
-              aria-label={t("Super Admin setup code")}
-            >
-              <div className="super-admin-login-code-heading">
-                <span>{t("Enter setup code")}</span>
-                <small>{t("6-digit verification code")}</small>
-              </div>
-              <div className="super-admin-otp" role="group" aria-label={t("6-digit Super Admin setup code")}>
-                {Array.from({ length: 6 }, (_, index) => (
-                  <input
-                    aria-label={t("Digit")}
-                    autoComplete={index === 0 ? "one-time-code" : "off"}
-                    className="super-admin-otp-input"
-                    inputMode="numeric"
-                    key={index}
-                    maxLength={1}
-                    onChange={(event) => {
-                      const digit = event.target.value.replace(/\D/g, "").slice(-1);
-                      setSuperAdminCode((current) => current.map((value, digitIndex) => digitIndex === index ? digit : value));
-                      if (digit && index < 5) otpInputs.current[index + 1]?.focus();
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Backspace" && index > 0 && !superAdminCode[index]) {
-                        otpInputs.current[index - 1]?.focus();
-                      }
-                    }}
-                    onPaste={(event) => {
-                      event.preventDefault();
-                      const digits = event.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
-                      setSuperAdminCode(Array.from({ length: 6 }, (_, digitIndex) => digits[digitIndex] ?? ""));
-                      otpInputs.current[Math.min(digits.length, 5)]?.focus();
-                    }}
-                    ref={(element) => { otpInputs.current[index] = element; }}
-                    type="text"
-                    value={superAdminCode[index] ?? ""}
-                  />
-                ))}
-              </div>
-              <p className={`super-admin-code-status is-${superAdminCodeStatus === "valid" && verifiedSuperAdminCode !== superAdminCodeValue ? "checking" : superAdminCodeStatus}`} aria-live="polite">
-                {t(superAdminCodeStatus === "valid" && verifiedSuperAdminCode !== superAdminCodeValue ? "Checking setup code…" : superAdminCodeStatus === "checking"
-                  ? "Checking setup code…"
-                  : superAdminCodeStatus === "valid"
-                    ? "Setup code verified"
-                    : superAdminCodeStatus === "invalid"
-                      ? "Incorrect setup code"
-                      : superAdminCodeStatus === "error"
-                        ? "Could not verify the code. Check your connection and try again."
-                        : "Enter the 6-digit Super Admin setup code.")}
-              </p>
-            </section>
-          )}
-
-          {role && !isResettingPassword && (
+          {role && role !== "SUPER_ADMIN" && !isResettingPassword && (
             <SocialAuthButtons
               flow="login"
               onError={setFeedback}
               role={role}
-              superAdminCode={superAdminCodeValue}
             />
           )}
 
@@ -307,9 +325,11 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
                   autoComplete="email"
                   onChange={(event) => {
                     setEmail(event.target.value);
-                    if (resetSent) {
+                    if (resetSent || organizationResetRequested) {
                       setResetSent(false);
+                      setOrganizationResetRequested(false);
                       setFeedback("");
+                      setFeedbackIsSuccess(false);
                     }
                   }}
                   placeholder="you@example.com"
@@ -331,40 +351,90 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
               </span>
             </label>}
 
+            {fixedRole === "SUPER_ADMIN" && (
+              <OrganizationPasskeyInput
+                invalid={organizationPasskeyInvalid}
+                onChange={(value) => {
+                  setOrganizationPasskey(value);
+                  setOrganizationPasskeyInvalid(false);
+                  setFeedback("");
+                  setFeedbackIsSuccess(false);
+                }}
+                status={organizationPasskeyValidation.status}
+                statusMessage={organizationPasskeyValidation.message}
+                value={organizationPasskey}
+              />
+            )}
+
+            {(isResettingPassword || role) && (
+              <AuthCaptcha
+                ref={captchaRef}
+                siteKey={captchaSiteKey}
+                token={captchaToken}
+                feedback={captchaFeedback}
+                onTokenChange={setCaptchaToken}
+                onFeedbackChange={setCaptchaFeedback}
+              />
+            )}
+
             {!isResettingPassword && (
               <button
                 className="auth-forgot-link"
-                onClick={() => { setIsResettingPassword(true); setResetSent(false); setFeedback(""); }}
+                onClick={() => {
+                  resetCaptcha();
+                  setIsResettingPassword(true);
+                  setResetSent(false);
+                  setOrganizationResetRequested(false);
+                  setOrganizationPasskeyInvalid(false);
+                  setFeedback("");
+                  setFeedbackIsSuccess(false);
+                }}
                 type="button"
               >
                 {t("Forgot password?")}
               </button>
             )}
 
-            <button className="auth-submit" disabled={!configured || isSubmitting || (!isResettingPassword && !role)} type="submit">
+            <button className="auth-submit" disabled={!configured || isSubmitting || (!isResettingPassword && !role) || (role === "SUPER_ADMIN" && (organizationPasskeyInvalid || organizationPasskeyValidation.status !== "valid")) || !captchaSiteKey || !captchaToken} type="submit">
               {isSubmitting
-                ? t(isResettingPassword ? "Sending reset link…" : "Signing in…")
-                : t(isResettingPassword ? "Send reset link" : role ? `Sign in as ${roleLabels[role]}` : "Sign in")}
+                ? t(isResettingPassword
+                  ? fixedRole === "SUPER_ADMIN" && organizationResetRequested ? "Checking approval…" : fixedRole === "SUPER_ADMIN" ? "Sending approval request…" : "Sending reset link…"
+                  : "Signing in…")
+                : t(isResettingPassword
+                  ? fixedRole === "SUPER_ADMIN" ? organizationResetRequested ? "Check approval and send reset link" : "Request admin approval" : "Send reset link"
+                  : role ? `Sign in as ${roleLabels[role]}` : "Sign in")}
               {!isSubmitting && <ArrowRight size={17} />}
             </button>
           </form>
 
           {isResettingPassword && (
             <div className="auth-switch">
-              <button className="auth-text-button" onClick={() => { setIsResettingPassword(false); setResetSent(false); setFeedback(""); }} type="button">
+              <button className="auth-text-button" onClick={() => {
+                resetCaptcha();
+                setIsResettingPassword(false);
+                setResetSent(false);
+                setOrganizationResetRequested(false);
+                setFeedback("");
+                setFeedbackIsSuccess(false);
+              }} type="button">
                 {t("Back to sign in")}
               </button>
             </div>
           )}
 
-          {!isResettingPassword && <div className="auth-switch">
-            {fixedRole && <Link href="/login">{t("Choose a different account type")}</Link>}
-            <span>{t("Don't have an account?")} <Link href="/register">{t("Sign up")}</Link></span>
-          </div>}
+          {!isResettingPassword && (
+            <div className="auth-switch">
+              {fixedRole === "SUPER_ADMIN"
+                ? <span>{t("Need an organization account?")} <Link href="/register/organization">{t("Sign up")}</Link></span>
+                : fixedRole
+                ? <Link href="/login">{t("Back to regular login")}</Link>
+                : <span>{t("Don't have an account?")} <Link href="/register">{t("Sign up")}</Link></span>}
+            </div>
+          )}
           {!isResettingPassword && <p className="auth-security-note">{t("Access is based on the role assigned to your account.")}</p>}
         </section>
       </div>
-      <footer className="auth-footer"><Link aria-label="EVkap home" className="auth-footer-home" href="/"><ProjectLogo className="brand-logo-auth-footer" /></Link><span>{t("Local rides, built around your community.")}</span></footer>
+      <footer className="auth-footer"><Link aria-label="EVkap home" className="auth-footer-home" href="/#home"><ProjectLogo className="brand-logo-auth-footer" /></Link><span>{t("Local rides, built around your community.")}</span></footer>
     </main>
   );
 }

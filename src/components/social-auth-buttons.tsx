@@ -5,37 +5,19 @@ import type { AccountRole } from "@/lib/account";
 import { isSupabaseBrowserConfigured } from "@/lib/supabase-browser";
 import { startSocialAuth } from "@/lib/social-auth";
 import { useAuthLocale } from "@/components/auth-locale";
-import { apiUrl } from "@/lib/api-client";
 
 type SocialAuthButtonsProps = {
   role: AccountRole;
   flow: "login" | "register";
   onError: (message: string) => void;
-  superAdminCode?: string;
 };
 
-export function SocialAuthButtons({ role, flow, onError, superAdminCode }: SocialAuthButtonsProps) {
+export function SocialAuthButtons({ role, flow, onError }: SocialAuthButtonsProps) {
   const { t } = useAuthLocale();
   const configured = isSupabaseBrowserConfigured();
   const [pendingProvider, setPendingProvider] = useState("");
-  const superAdminCodeRequired = role === "SUPER_ADMIN" && flow === "login";
 
   async function signInWithProvider(provider: "google" | "facebook") {
-    if (role === "SUPER_ADMIN" && (!superAdminCode || superAdminCode.length !== 6)) {
-      onError(t("Enter the 6-digit Super Admin setup code."));
-      return;
-    }
-    if (role === "SUPER_ADMIN" && flow === "login") {
-      const response = await fetch(apiUrl("/api/auth/verify-super-admin-code"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: superAdminCode }),
-      });
-      if (!response.ok) {
-        onError(t("The Super Admin setup code is invalid."));
-        return;
-      }
-    }
     setPendingProvider(provider);
     onError("");
     try {
@@ -56,7 +38,7 @@ export function SocialAuthButtons({ role, flow, onError, superAdminCode }: Socia
         <button
           aria-label={t("Continue with Google")}
           className="social-auth-button"
-          disabled={!configured || !!pendingProvider || (superAdminCodeRequired && superAdminCode?.length !== 6)}
+          disabled={!configured || !!pendingProvider}
           onClick={() => void signInWithProvider("google")}
           type="button"
         >
@@ -66,7 +48,7 @@ export function SocialAuthButtons({ role, flow, onError, superAdminCode }: Socia
         <button
           aria-label={t("Continue with Facebook")}
           className="social-auth-button"
-          disabled={!configured || !!pendingProvider || (superAdminCodeRequired && superAdminCode?.length !== 6)}
+          disabled={!configured || !!pendingProvider}
           onClick={() => void signInWithProvider("facebook")}
           type="button"
         >

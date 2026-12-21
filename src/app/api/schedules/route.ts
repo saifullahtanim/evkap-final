@@ -82,14 +82,14 @@ export async function POST(request: Request) {
     actor.profile.role !== "PASSENGER"
     || !payload.pickupZoneId
     || !payload.dropoffZoneId
-    || payload.pickupZoneId === payload.dropoffZoneId
+    || payload.pickupZoneId !== payload.dropoffZoneId
     || !Array.isArray(payload.daysOfWeek)
     || payload.daysOfWeek.length === 0
     || payload.daysOfWeek.some((day) => !Number.isInteger(day) || day < 0 || day > 6)
     || !payload.departureTime
     || !/^([01]\d|2[0-3]):[0-5]\d$/.test(payload.departureTime)
   ) {
-    return NextResponse.json({ error: "Choose valid service areas, commute days and departure time." }, { status: 400 });
+    return NextResponse.json({ error: "Choose one service area, commute days and departure time." }, { status: 400 });
   }
 
   const { data: schedule, error } = await actor.supabase

@@ -63,7 +63,7 @@ export async function POST(request: Request) {
   }
   const { data: vehicle, error: vehicleError } = await supabase
     .from("vehicles")
-    .select("id")
+    .select("id, duty_zone_id")
     .eq("assigned_driver_id", authData.user.id)
     .eq("society_id", profile.society_id)
     .eq("operational_status", "ONLINE")
@@ -71,6 +71,9 @@ export async function POST(request: Request) {
     .maybeSingle();
   if (vehicleError || !vehicle) {
     return NextResponse.json({ error: "No online vehicle is assigned to this driver." }, { status: 409 });
+  }
+  if (!vehicle.duty_zone_id) {
+    return NextResponse.json({ error: "Choose your duty area before updating your vehicle location." }, { status: 409 });
   }
 
   let zoneId: string;
@@ -87,6 +90,9 @@ export async function POST(request: Request) {
     if (error || !zone) {
       return NextResponse.json({ error: "The selected zone is not available in this community." }, { status: 404 });
     }
+    if (zone.id !== vehicle.duty_zone_id) {
+      return NextResponse.json({ error: "Your vehicle location must stay within its selected service area." }, { status: 403 });
+    }
     zoneId = zone.id;
     zoneName = zone.name_en;
   } else {
@@ -94,6 +100,7 @@ export async function POST(request: Request) {
       .from("zones")
       .select("id, name_en, center_lat, center_lng")
       .eq("society_id", profile.society_id)
+      .eq("id", vehicle.duty_zone_id)
       .eq("is_active", true)
       .not("center_lat", "is", null)
       .not("center_lng", "is", null);

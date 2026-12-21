@@ -1,8 +1,40 @@
 import { NextResponse } from "next/server";
-import { createSupabaseAdminClient } from "@/lib/supabase";
-import { DHAKA_SERVICE_AREA_NAME } from "@/lib/dhaka-zones";
+import {
+  createSupabaseAdminClient,
+  createSupabaseRequestClient,
+  getBearerToken,
+} from "@/lib/supabase";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const accessToken = getBearerToken(request);
+  if (!accessToken) {
+    return NextResponse.json({ error: "Authentication is required." }, { status: 401 });
+  }
+
+  let supabase;
+  try {
+    supabase = createSupabaseRequestClient(accessToken);
+  } catch (error) {
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Location service is not configured." },
+      { status: 503 },
+    );
+  }
+
+  const { data: authData, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !authData.user) {
+    return NextResponse.json({ error: "Your session is invalid or expired." }, { status: 401 });
+  }
+
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("society_id, is_active")
+    .eq("id", authData.user.id)
+    .single();
+  if (profileError || !profile?.is_active) {
+    return NextResponse.json({ error: "A verified community profile is required." }, { status: 403 });
+  }
+
   let admin;
   try {
     admin = createSupabaseAdminClient();
@@ -13,23 +45,10 @@ export async function GET() {
     );
   }
 
-  const { data: society, error: societyError } = await admin
-    .from("societies")
-    .select("id")
-    .eq("name", DHAKA_SERVICE_AREA_NAME)
-    .eq("is_active", true)
-    .maybeSingle();
-  if (societyError) {
-    return NextResponse.json({ error: "Service locations could not be loaded." }, { status: 503 });
-  }
-  if (!society) {
-    return NextResponse.json({ error: "The Dhaka service area is not configured." }, { status: 503 });
-  }
-
   const { data: zones, error: zonesError } = await admin
     .from("zones")
     .select("id, society_id, name_en, name_bn, center_lat, center_lng")
-    .eq("society_id", society.id)
+    .eq("society_id", profile.society_id)
     .eq("zone_type", "AREA")
     .eq("is_active", true)
     .not("center_lat", "is", null)
