@@ -2,6 +2,7 @@
 
 import { createBrowserClient } from "@supabase/ssr";
 import { getSupabasePublicConfig } from "@/lib/supabase-config";
+import { getSupabaseCookieOptions } from "@/lib/supabase-cookie-options";
 
 let browserClient: ReturnType<typeof createBrowserClient> | null = null;
 
@@ -16,6 +17,8 @@ export function getSupabaseBrowserClient() {
     throw new Error("Supabase is not configured. Add the project URL and an anon or publishable key to .env.local.");
   }
 
-  browserClient ??= createBrowserClient(config.url, config.key);
+  browserClient ??= createBrowserClient(config.url, config.key, {
+    cookieOptions: getSupabaseCookieOptions(window.location.hostname),
+  });
   return browserClient;
 }

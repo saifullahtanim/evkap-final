@@ -9,7 +9,7 @@ import { isSupabaseBrowserConfigured } from "@/lib/supabase-browser";
 import type { AccountRole } from "@/lib/account";
 import { ProjectLogo } from "@/components/project-logo";
 import { isMainSiteHostname } from "@/lib/public-subdomains";
-import { workspaceForRole, workspaceHostnameForRole } from "@/lib/workspace-domains";
+import { authPortalHref } from "@/lib/auth-routing";
 
 const accountTypes = [
   { role: "PASSENGER", title: "Passenger", Icon: UserRound },
@@ -39,8 +39,8 @@ export function AuthEntryModal({ onClose }: AuthEntryModalProps) {
     setIsConnecting(true);
     setErrorMessage("");
     if (isMainSiteHostname(window.location.hostname)) {
-      const workspace = workspaceForRole(role);
-      const loginUrl = new URL(workspace.loginPath, `https://${workspaceHostnameForRole(role)}`);
+      const loginUrl = new URL(authPortalHref("/login"), window.location.origin);
+      loginUrl.searchParams.set("role", role);
       loginUrl.searchParams.set("socialProvider", provider);
       window.location.assign(loginUrl.toString());
       return;
@@ -107,9 +107,9 @@ export function AuthEntryModal({ onClose }: AuthEntryModalProps) {
             </div>
             <div className="social-auth-divider"><span>{t("Or")}</span></div>
             <p className="auth-entry-email-links">
-              <Link href="/register" onClick={onClose}>{t("Sign up")}</Link>
+              <Link href={authPortalHref("/signup")} onClick={onClose}>{t("Sign up")}</Link>
               <span>{t("or")}</span>
-              <Link href="/login" onClick={onClose}>{t("Log in")}</Link>
+              <Link href={authPortalHref("/login")} onClick={onClose}>{t("Log in")}</Link>
               <span>{t("with email")}</span>
             </p>
             <p className="auth-entry-legal-note">{t("Secure sign-in for your EVkap account.")}</p>

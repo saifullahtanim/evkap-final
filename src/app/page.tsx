@@ -6,6 +6,8 @@ import type { AccountRole } from "@/lib/account";
 import { getSupabasePublicConfig } from "@/lib/supabase-config";
 import { getSupabaseServerClient } from "@/lib/supabase-server";
 import { isMainSiteHostname } from "@/lib/public-subdomains";
+import { mainSiteHref } from "@/lib/auth-routing";
+import { workspaceDomainForHostname } from "@/lib/workspace-domains";
 
 export const dynamic = "force-dynamic";
 
@@ -14,18 +16,34 @@ function isAccountRole(role: string): role is AccountRole {
 }
 
 export default async function Home() {
-  const hostname = (await headers()).get("host") ?? "";
+  const requestHeaders = await headers();
+  const hostname = requestHeaders.get("x-evkap-hostname")
+    ?? requestHeaders.get("x-forwarded-host")
+    ?? requestHeaders.get("host")
+    ?? "";
+  const workspace = workspaceDomainForHostname(hostname);
+  const supabaseConfig = getSupabasePublicConfig();
   if (isMainSiteHostname(hostname)) return <PublicHome />;
-  if (!getSupabasePublicConfig()) return <PublicHome />;
+  const loginPath = workspace?.loginPath ?? "/login";
+  if (!supabaseConfig) {
+    if (workspace) redirect(mainSiteHref("/"));
+    return <PublicHome />;
+  }
 
   const supabase = await getSupabaseServerClient();
   const { data: { session }, error: sessionError } = await supabase.auth.getSession();
-  if (sessionError) redirect("/login?auth=unavailable");
-  if (!session) return <PublicHome />;
+  if (sessionError) redirect(`${loginPath}?auth=unavailable`);
+  if (!session) {
+    if (workspace) redirect(mainSiteHref("/"));
+    return <PublicHome />;
+  }
 
   const { data: { user }, error: userError } = await supabase.auth.getUser(session.access_token);
-  if (userError) redirect("/login?auth=unavailable");
-  if (!user) return <PublicHome />;
+  if (userError) redirect(`${loginPath}?auth=unavailable`);
+  if (!user) {
+    if (workspace) redirect(mainSiteHref("/"));
+    return <PublicHome />;
+  }
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
@@ -35,7 +53,13 @@ export default async function Home() {
     .maybeSingle();
 
   if (profileError) throw profileError;
-  if (!profile || !isAccountRole(profile.role)) redirect("/login?profile=unavailable");
+  if (!profile || !isAccountRole(profile.role)) {
+    if (workspace) redirect(mainSiteHref("/"));
+    redirect(`${loginPath}?profile=unavailable`);
+  }
+  if (workspace && profile.role !== workspace.role) {
+    redirect(mainSiteHref("/"));
+  }
 
   return (
     <EvkapDashboard

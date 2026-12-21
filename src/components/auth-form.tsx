@@ -10,9 +10,10 @@ import { AuthCaptcha } from "@/components/auth-captcha";
 import { getSupabaseBrowserClient, isSupabaseBrowserConfigured } from "@/lib/supabase-browser";
 import { AuthHeader } from "@/components/auth-header";
 import { useAuthLocale } from "@/components/auth-locale";
+import { authPortalHref, mainSiteHref, workspaceDashboardHref } from "@/lib/auth-routing";
 import { isMainSiteHostname } from "@/lib/public-subdomains";
 import { startSocialAuth, type SocialProvider } from "@/lib/social-auth";
-import { workspaceForRole, workspaceHostnameForRole } from "@/lib/workspace-domains";
+import { workspaceHostnameForRole } from "@/lib/workspace-domains";
 import { useBrandTransition } from "@/components/brand-transition";
 import { ProjectLogo } from "@/components/project-logo";
 import { OrganizationPasskeyInput, useOrganizationPasskeyValidation } from "@/components/organization-passkey-input";
@@ -38,6 +39,7 @@ const accountRoles = [
   { role: "PASSENGER", title: "Passenger", Icon: UserRound },
   { role: "DRIVER", title: "Driver", Icon: CarFront },
   { role: "COMMUNITY_ADMIN", title: "Community Admin", Icon: Building2 },
+  { role: "SUPER_ADMIN", title: "Organization", Icon: Building2 },
 ] satisfies { role: AccountRole; title: string; Icon: typeof UserRound }[];
 
 export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
@@ -84,8 +86,9 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
 
   function selectAccountRole(accountRole: AccountRole) {
     if (isMainSiteHostname(window.location.hostname)) {
-      const workspace = workspaceForRole(accountRole);
-      window.location.assign(`https://${workspaceHostnameForRole(accountRole)}${workspace.loginPath}`);
+      const loginUrl = new URL(authPortalHref("/login"), window.location.origin);
+      loginUrl.searchParams.set("role", accountRole);
+      window.location.assign(loginUrl.toString());
       return;
     }
 
@@ -108,13 +111,21 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
   }, [t]);
 
   useEffect(() => {
-    const providerParameter = new URLSearchParams(window.location.search).get("socialProvider");
+    const requestedRole = accountRoleFor(new URLSearchParams(window.location.search).get("role"));
+    if (requestedRole && (!fixedRole || requestedRole === fixedRole)) setSelectedRole(requestedRole);
+  }, [fixedRole]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const providerParameter = params.get("socialProvider");
     if (!providerParameter || socialLoginStarted.current) return;
 
     const provider: SocialProvider | null = providerParameter === "google" || providerParameter === "facebook"
       ? providerParameter
       : null;
-    if (!fixedRole || fixedRole === "SUPER_ADMIN" || !provider) {
+    const requestedRole = accountRoleFor(params.get("role")) ?? role;
+    const socialRole = fixedRole ?? requestedRole;
+    if (!socialRole || socialRole === "SUPER_ADMIN" || !provider) {
       setFeedback(t("Social sign-in could not be completed. Check your provider setup and try again."));
       return;
     }
@@ -122,7 +133,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
     socialLoginStarted.current = true;
     void (async () => {
       try {
-        const result = await startSocialAuth(provider, fixedRole, "login", window.location.origin);
+        const result = await startSocialAuth(provider, socialRole, "login", window.location.origin);
         if (result.error) {
           setFeedback(t("Social sign-in could not be started. Check your provider setup and try again."));
         }
@@ -130,7 +141,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
         setFeedback(t("Social sign-in could not be started. Check your provider setup and try again."));
       }
     })();
-  }, [fixedRole, t]);
+  }, [fixedRole, role, t]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -174,7 +185,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
       if (!isResettingPassword) showWorkspaceLoading();
       const supabase = getSupabaseBrowserClient();
       if (isResettingPassword) {
-        if (fixedRole === "SUPER_ADMIN") {
+        if (role === "SUPER_ADMIN") {
           const action = organizationResetRequested ? "STATUS" : "REQUEST";
           const requestResponse = await fetch(apiUrl("/api/auth/organization-password-reset"), {
             method: "POST",
@@ -213,7 +224,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
           }
         }
 
-        const callbackUrl = new URL("/auth/callback", window.location.origin);
+        const callbackUrl = new URL(authPortalHref("/auth/callback"), window.location.origin);
         callbackUrl.searchParams.set("flow", "recovery");
         const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
           redirectTo: callbackUrl.toString(),
@@ -314,7 +325,10 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
 
       window.sessionStorage.removeItem(`evkap-area-welcome-completed:${signInData.user.id}`);
       redirectingToDashboard = true;
-      router.replace("/");
+      hideWorkspaceLoading();
+      const dashboardUrl = workspaceDashboardHref(role, window.location.hostname);
+      if (dashboardUrl === "/") router.replace(dashboardUrl);
+      else window.location.replace(dashboardUrl);
     } catch (error) {
       if (organizationSessionNeedsCleanup) {
         try {
@@ -354,7 +368,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
           <div className="auth-kicker"><span /> {t(!isResettingPassword && role ? `${roleLabels[role].toUpperCase()} WORKSPACE` : "EVKAP ACCOUNT")}</div>
           <h1>{t(isResettingPassword ? "Reset your password" : role ? `${roleLabels[role]} sign in` : "Log in to your EVkap account")}</h1>
           <p className="auth-intro">{t(isResettingPassword
-            ? fixedRole === "SUPER_ADMIN"
+            ? role === "SUPER_ADMIN"
               ? "Enter your Organization email and setup code. An admin must approve the request before a secure reset link is sent."
               : "Enter the email address linked to your EVkap account and we will send a reset link."
             : role
@@ -389,7 +403,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
             </div>
           )}
 
-          {!fixedRole && !isResettingPassword && (
+          {!fixedRole && !role && !isResettingPassword && (
             <fieldset className="auth-role-field">
               <legend>{t("Choose your account type")}</legend>
               <div aria-label={t("Choose your account type")} className="auth-role-options" role="group">
@@ -417,7 +431,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
             />
           )}
 
-          <form className="auth-form" onSubmit={handleSubmit}>
+          {(role || isResettingPassword) && <form className="auth-form" onSubmit={handleSubmit}>
             <label className="auth-field">
               <span>{t("Email address")}</span>
               <span className="auth-input-wrap">
@@ -460,7 +474,7 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
               </span>
             </label>}
 
-            {fixedRole === "SUPER_ADMIN" && (
+            {role === "SUPER_ADMIN" && (
               <OrganizationPasskeyInput
                 invalid={organizationPasskeyInvalid}
                 onChange={(value) => {
@@ -508,14 +522,14 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
             <button className="auth-submit" disabled={!configured || isSubmitting || (!isResettingPassword && !role) || (role === "SUPER_ADMIN" && (organizationPasskeyInvalid || organizationPasskeyValidation.status !== "valid")) || !captchaSiteKey || !captchaToken} type="submit">
               {isSubmitting
                 ? t(isResettingPassword
-                  ? fixedRole === "SUPER_ADMIN" && organizationResetRequested ? "Checking approval…" : fixedRole === "SUPER_ADMIN" ? "Sending approval request…" : "Sending reset link…"
+                  ? role === "SUPER_ADMIN" && organizationResetRequested ? "Checking approval…" : role === "SUPER_ADMIN" ? "Sending approval request…" : "Sending reset link…"
                   : "Signing in…")
                 : t(isResettingPassword
-                  ? fixedRole === "SUPER_ADMIN" ? organizationResetRequested ? "Check approval and send reset link" : "Request admin approval" : "Send reset link"
+                  ? role === "SUPER_ADMIN" ? organizationResetRequested ? "Check approval and send reset link" : "Request admin approval" : "Send reset link"
                   : role ? `Sign in as ${roleLabels[role]}` : "Sign in")}
               {!isSubmitting && <ArrowRight size={17} />}
             </button>
-          </form>
+          </form>}
 
           {isResettingPassword && (
             <div className="auth-switch">
@@ -534,17 +548,20 @@ export function AuthForm({ role: fixedRole }: { role?: AccountRole }) {
 
           {!isResettingPassword && (
             <div className="auth-switch">
-              {fixedRole === "SUPER_ADMIN"
-                ? <span>{t("Need an organization account?")} <Link href="/register/organization">{t("Sign up")}</Link></span>
-                : fixedRole
-                ? <span>{t("Don't have an account?")} <Link href={`/register/${fixedRole.toLowerCase().replaceAll("_", "-")}`}>{t("Sign up")}</Link></span>
-                : <span>{t("Don't have an account?")} <Link href="/register">{t("Sign up")}</Link></span>}
+              {role === "SUPER_ADMIN"
+                ? <span>{t("Need an organization account?")} <Link href={authPortalHref("/signup?role=SUPER_ADMIN")}>{t("Sign up")}</Link></span>
+                : role
+                ? <>
+                    <span>{t("Don't have an account?")} <Link href={authPortalHref(`/signup?role=${role}`)}>{t("Sign up")}</Link></span>
+                    <Link href={authPortalHref("/login")}>{t("Change account type")}</Link>
+                  </>
+                : <span>{t("Don't have an account?")} <Link href={authPortalHref("/signup")}>{t("Sign up")}</Link></span>}
             </div>
           )}
           {!isResettingPassword && <p className="auth-security-note">{t("Access is based on the role assigned to your account.")}</p>}
         </section>
       </div>
-      <footer className="auth-footer"><Link aria-label="EVkap home" className="auth-footer-home" href="/#home"><ProjectLogo className="brand-logo-auth-footer" /></Link><span>{t("Local rides, built around your community.")}</span></footer>
+      <footer className="auth-footer"><Link aria-label="EVkap home" className="auth-footer-home" href={mainSiteHref("/#home")}><ProjectLogo className="brand-logo-auth-footer" /></Link><span>{t("Local rides, built around your community.")}</span></footer>
     </main>
   );
 }

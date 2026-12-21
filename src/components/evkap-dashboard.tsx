@@ -41,6 +41,7 @@ import { RoleApplicationsManager } from "@/components/role-applications-manager"
 import { ServiceLocationsManager } from "@/components/service-locations-manager";
 import { SuperAdminOverview } from "@/components/super-admin-overview";
 import { useAuthLocale } from "@/components/auth-locale";
+import { MAIN_SITE_URL } from "@/lib/public-subdomains";
 import { useBrandTransition } from "@/components/brand-transition";
 import {
   useDriverPresence,
@@ -411,13 +412,14 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
   const automaticLocationCheckAccountId = useRef<string | null>(null);
 
   useEffect(() => {
-    const idleLimitMs = 3 * 60 * 1_000;
+    const idleLimitMs = 30 * 1_000;
     let lastActivityAt = Date.now();
     let timeoutId = 0;
     let signingOut = false;
 
     const scheduleIdleCheck = () => {
       window.clearTimeout(timeoutId);
+      if (document.visibilityState !== "visible") return;
       const remaining = idleLimitMs - (Date.now() - lastActivityAt);
       timeoutId = window.setTimeout(() => {
         if (Date.now() - lastActivityAt < idleLimitMs) {
@@ -428,9 +430,9 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
         signingOut = true;
         void (async () => {
           try {
-            const { error } = await getSupabaseBrowserClient().auth.signOut();
+            const { error } = await getSupabaseBrowserClient().auth.signOut({ scope: "local" });
             if (error) throw error;
-            window.location.replace("/");
+            window.location.replace(MAIN_SITE_URL);
           } catch (error) {
             signingOut = false;
             lastActivityAt = Date.now();
@@ -449,7 +451,12 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
       scheduleIdleCheck();
     };
     const checkOnVisibility = () => {
-      if (document.visibilityState === "visible") scheduleIdleCheck();
+      if (document.visibilityState === "visible") {
+        lastActivityAt = Date.now();
+        scheduleIdleCheck();
+      } else {
+        window.clearTimeout(timeoutId);
+      }
     };
 
     const activityEvents: (keyof DocumentEventMap)[] = ["pointerdown", "pointermove", "keydown", "touchstart", "scroll"];
@@ -1005,9 +1012,9 @@ export function EvkapDashboard({ profile }: { profile: AccountProfile }) {
     if (signOutPending) return;
     setSignOutPending(true);
     try {
-      const { error } = await getSupabaseBrowserClient().auth.signOut();
+      const { error } = await getSupabaseBrowserClient().auth.signOut({ scope: "local" });
       if (error) throw error;
-      window.location.replace("/");
+      window.location.replace(MAIN_SITE_URL);
     } catch (error) {
       setSignOutPending(false);
       showToast(error instanceof Error ? error.message : "Could not sign out. Please try again.");

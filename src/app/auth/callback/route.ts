@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseServerClient } from "@/lib/supabase-server";
 import type { AccountRole } from "@/lib/account";
+import { ACCOUNTS_HOSTNAME } from "@/lib/public-subdomains";
+import { workspaceDashboardHref } from "@/lib/auth-routing";
 
 const accountRoles: AccountRole[] = ["PASSENGER", "DRIVER", "COMMUNITY_ADMIN", "SUPER_ADMIN"];
 
@@ -8,37 +10,58 @@ function isAccountRole(role: string | null): role is AccountRole {
   return role !== null && accountRoles.includes(role as AccountRole);
 }
 
-function roleLoginPath(role: AccountRole) {
-  return `/login/${role.toLowerCase().replaceAll("_", "-")}`;
-}
-
 export async function GET(request: NextRequest) {
   const flow = request.nextUrl.searchParams.get("flow");
   const roleParameter = request.nextUrl.searchParams.get("role");
   const role = isAccountRole(roleParameter) ? roleParameter : null;
   const code = request.nextUrl.searchParams.get("code");
+  const callbackHostname = request.headers.get("host") ?? request.nextUrl.hostname;
+  const portalRedirect = (pathname: string, redirectRole?: AccountRole) => {
+    const url = request.nextUrl.clone();
+    url.search = "";
+    if (process.env.NODE_ENV === "production") {
+      url.protocol = "https:";
+      url.hostname = ACCOUNTS_HOSTNAME;
+      url.port = "";
+    }
+    url.pathname = pathname;
+    if (redirectRole) url.searchParams.set("role", redirectRole);
+    return url;
+  };
+  const loginFailureUrl = (redirectRole?: AccountRole) => {
+    const url = portalRedirect("/login", redirectRole);
+    url.searchParams.set("social", "failed");
+    return url;
+  };
   if (role === "SUPER_ADMIN" && flow !== "recovery") {
-    return NextResponse.redirect(new URL("/login/organization?social=failed", request.url));
+    return NextResponse.redirect(loginFailureUrl(role));
   }
-  const failurePath = flow === "recovery"
-    ? "/login?reset=failed"
-    : role ? `${roleLoginPath(role)}?social=failed` : "/login?social=failed";
   if (!code) {
-    return NextResponse.redirect(new URL(failurePath, request.url));
+    if (flow === "recovery") {
+      const url = portalRedirect("/login");
+      url.searchParams.set("reset", "failed");
+      return NextResponse.redirect(url);
+    }
+    return NextResponse.redirect(loginFailureUrl(role ?? undefined));
   }
 
   const supabase = await getSupabaseServerClient();
   const { error } = await supabase.auth.exchangeCodeForSession(code);
   if (error) {
-    return NextResponse.redirect(new URL(failurePath, request.url));
+    if (flow === "recovery") {
+      const url = portalRedirect("/login");
+      url.searchParams.set("reset", "failed");
+      return NextResponse.redirect(url);
+    }
+    return NextResponse.redirect(loginFailureUrl(role ?? undefined));
   }
 
   if (flow === "recovery") {
-    return NextResponse.redirect(new URL("/auth/reset-password", request.url));
+    return NextResponse.redirect(portalRedirect("/auth/reset-password"));
   }
 
   if (flow === "register" && role) {
-    const registrationUrl = new URL("/register", request.url);
+    const registrationUrl = portalRedirect("/signup");
     registrationUrl.searchParams.set("social", "register");
     registrationUrl.searchParams.set("role", role);
     return NextResponse.redirect(registrationUrl);
@@ -48,7 +71,7 @@ export async function GET(request: NextRequest) {
     const { data: { user }, error: userError } = await supabase.auth.getUser();
     if (userError || !user) {
       await supabase.auth.signOut({ scope: "local" });
-      return NextResponse.redirect(new URL(`${roleLoginPath(role)}?social=failed`, request.url));
+      return NextResponse.redirect(loginFailureUrl(role));
     }
     const { data: profile, error: profileError } = await supabase
       .from("profiles")
@@ -57,19 +80,20 @@ export async function GET(request: NextRequest) {
       .maybeSingle();
     if (profileError) {
       await supabase.auth.signOut({ scope: "local" });
-      return NextResponse.redirect(new URL(`${roleLoginPath(role)}?social=failed`, request.url));
+      return NextResponse.redirect(loginFailureUrl(role));
     }
     if (!profile || !profile.is_active) {
-      const registrationUrl = new URL("/register", request.url);
+      const registrationUrl = portalRedirect("/signup");
       registrationUrl.searchParams.set("social", "register");
       registrationUrl.searchParams.set("role", role);
       return NextResponse.redirect(registrationUrl);
     }
     if (profile.role !== role) {
       await supabase.auth.signOut({ scope: "local" });
-      return NextResponse.redirect(new URL(`${roleLoginPath(role)}?social=failed`, request.url));
+      return NextResponse.redirect(loginFailureUrl(role));
     }
+    return NextResponse.redirect(workspaceDashboardHref(role, callbackHostname));
   }
 
-  return NextResponse.redirect(new URL("/", request.url));
+  return NextResponse.redirect(portalRedirect("/login"));
 }

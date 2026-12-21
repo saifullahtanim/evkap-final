@@ -186,6 +186,7 @@ const configuredOrigins = process.env.FRONTEND_ORIGINS
 const defaultOrigins = ["http://localhost:3000", "http://localhost:3001"];
 const allowedOrigins = new Set([
   ...(configuredOrigins?.length ? configuredOrigins : defaultOrigins),
+  "https://accounts.evkap.live",
   ...(process.env.NODE_ENV === "production" ? [] : defaultOrigins),
 ]);
 

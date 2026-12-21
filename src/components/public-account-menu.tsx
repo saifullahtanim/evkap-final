@@ -4,10 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Building2, ChevronDown, Globe2, UserRound } from "lucide-react";
 import { useAuthLocale } from "@/components/auth-locale";
+import { authPortalHref } from "@/lib/auth-routing";
 
 export function PublicAccountMenu({
   onOpenAuth,
-  organizationLoginHref = "/login/organization",
+  organizationLoginHref = authPortalHref("/login?role=SUPER_ADMIN"),
 }: {
   onOpenAuth: () => void;
   organizationLoginHref?: string;

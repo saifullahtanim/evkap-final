@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { getSupabasePublicConfig } from "@/lib/supabase-config";
+import { getSupabaseCookieOptions } from "@/lib/supabase-cookie-options";
 
 export async function getSupabaseServerClient() {
   const config = getSupabasePublicConfig();
@@ -9,8 +10,9 @@ export async function getSupabaseServerClient() {
     throw new Error("Supabase authentication is not configured. Add the project URL and an anon or publishable key to .env.local.");
   }
 
-  const cookieStore = await cookies();
+  const [cookieStore, requestHeaders] = await Promise.all([cookies(), headers()]);
   return createServerClient(config.url, config.key, {
+    cookieOptions: getSupabaseCookieOptions(requestHeaders.get("host") ?? ""),
     cookies: {
       getAll() {
         return cookieStore.getAll();

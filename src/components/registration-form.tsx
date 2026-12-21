@@ -16,7 +16,7 @@ import { isPasswordValid } from "@/lib/password-policy";
 import type { AccountRole } from "@/lib/account";
 import { SocialAuthButtons } from "@/components/social-auth-buttons";
 import { isMainSiteHostname } from "@/lib/public-subdomains";
-import { workspaceForRole, workspaceHostnameForRole } from "@/lib/workspace-domains";
+import { authPortalHref, mainSiteHref, workspaceDashboardHref } from "@/lib/auth-routing";
 
 type RegistrationRole = AccountRole;
 type PublicRegistrationRole = Exclude<RegistrationRole, "SUPER_ADMIN">;
@@ -33,6 +33,13 @@ const accountChoices = [
   { role: "DRIVER", description: "Manage shifts and ride requests", Icon: CarFront },
   { role: "COMMUNITY_ADMIN", description: "Manage a community fleet", Icon: Building2 },
 ] satisfies { role: PublicRegistrationRole; description: string; Icon: typeof UserRound }[];
+
+function isRegistrationRole(value: string | null): value is RegistrationRole {
+  return value === "PASSENGER"
+    || value === "DRIVER"
+    || value === "COMMUNITY_ADMIN"
+    || value === "SUPER_ADMIN";
+}
 
 type ApiResponse = {
   error?: string;
@@ -75,13 +82,20 @@ export function RegistrationForm({ role: fixedRole }: { role?: AccountRole }) {
 
   function selectRegistrationRole(accountRole: RegistrationRole) {
     if (!fixedRole && isMainSiteHostname(window.location.hostname)) {
-      const workspace = workspaceForRole(accountRole);
-      window.location.assign(`https://${workspaceHostnameForRole(accountRole)}${workspace.registrationPath}`);
+      const signupUrl = new URL(authPortalHref("/signup"), window.location.origin);
+      signupUrl.searchParams.set("role", accountRole);
+      window.location.assign(signupUrl.toString());
       return;
     }
 
     setSelectedRole(accountRole);
   }
+
+  useEffect(() => {
+    if (fixedRole) return;
+    const roleParameter = new URLSearchParams(window.location.search).get("role");
+    if (isRegistrationRole(roleParameter)) setSelectedRole(roleParameter);
+  }, [fixedRole]);
 
   function resetCaptcha() {
     setCaptchaToken("");
@@ -129,8 +143,13 @@ export function RegistrationForm({ role: fixedRole }: { role?: AccountRole }) {
 
     setStep("complete");
     setFeedback(t("Your account has been created."));
-    router.replace("/");
-    router.refresh();
+    const dashboardUrl = workspaceDashboardHref(registration.requestedRole, window.location.hostname);
+    if (dashboardUrl === "/") {
+      router.replace(dashboardUrl);
+      router.refresh();
+    } else {
+      window.location.replace(dashboardUrl);
+    }
   }, [router, t]);
 
   useEffect(() => {
@@ -413,7 +432,7 @@ export function RegistrationForm({ role: fixedRole }: { role?: AccountRole }) {
                   </button>
                 ))}
               </div>
-              <div className="auth-switch"><Link href="/login">{t("Back to sign in")}</Link></div>
+              <div className="auth-switch"><Link href={authPortalHref("/login")}>{t("Back to sign in")}</Link></div>
             </div>
           ) : (
             <>
@@ -439,7 +458,7 @@ export function RegistrationForm({ role: fixedRole }: { role?: AccountRole }) {
                   <p>{approvalRequired
                     ? t("An administrator must approve this workspace request before it becomes active.")
                     : t("Your account has been created.")}</p>
-                  <Link className="auth-submit registration-link-button" href={approvalRequired ? `/login/${selectedRole.toLowerCase().replaceAll("_", "-")}` : selectedRole === "SUPER_ADMIN" ? "/login/organization" : "/login"}>
+                  <Link className="auth-submit registration-link-button" href={authPortalHref(`/login?role=${selectedRole}`)}>
                     {t("Sign in")} <ArrowRight size={16} />
                   </Link>
                 </div>
@@ -530,14 +549,14 @@ export function RegistrationForm({ role: fixedRole }: { role?: AccountRole }) {
               )}
               {step !== "complete" && (
                 <div className="auth-switch">
-                  <span>{t("Already have an account?")} <Link href={selectedRole === "SUPER_ADMIN" ? "/login/organization" : `/login/${selectedRole.toLowerCase().replaceAll("_", "-")}`}>{t("Log in")}</Link></span>
+                  <span>{t("Already have an account?")} <Link href={authPortalHref(`/login?role=${selectedRole}`)}>{t("Log in")}</Link></span>
                 </div>
               )}
             </>
           )}
         </section>
       </div>
-      <footer className="auth-footer"><Link aria-label="EVkap home" className="auth-footer-home" href="/"><ProjectLogo className="brand-logo-auth-footer" /></Link><span>{t("Local rides, built around your community.")}</span></footer>
+      <footer className="auth-footer"><Link aria-label="EVkap home" className="auth-footer-home" href={mainSiteHref("/")}><ProjectLogo className="brand-logo-auth-footer" /></Link><span>{t("Local rides, built around your community.")}</span></footer>
     </main>
   );
 }

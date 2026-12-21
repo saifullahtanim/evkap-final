@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { useAuthLocale } from "@/components/auth-locale";
 import { ProjectLogo } from "@/components/project-logo";
+import { mainSiteHref } from "@/lib/auth-routing";
 
 export function AuthHeader() {
   const { language, setLanguage, t } = useAuthLocale();
@@ -11,10 +12,10 @@ export function AuthHeader() {
   return (
     <header className="auth-topbar">
       <div className="auth-header-leading">
-        <Link href="/#home" className="auth-brand" aria-label="EVkap home">
+        <Link href={mainSiteHref("/#home")} className="auth-brand" aria-label="EVkap home">
           <ProjectLogo className="brand-logo-auth" priority />
         </Link>
-        <Link className="auth-home-link" href="/#home"><ArrowLeft size={15} />{t("Back to home")}</Link>
+        <Link className="auth-home-link" href={mainSiteHref("/#home")}><ArrowLeft size={15} />{t("Back to home")}</Link>
       </div>
       <div className="auth-header-actions">
         <div className="auth-language-switch" role="group" aria-label={t("Language")}>

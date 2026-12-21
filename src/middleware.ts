@@ -1,7 +1,10 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import {
+  ACCOUNTS_HOSTNAME,
   EXPLORE_HOSTNAME,
+  isAccountsAuthPath,
+  isAccountsHostname,
   isExploreAuthPath,
   isExploreHostname,
   isMainSiteHostname,
@@ -9,11 +12,12 @@ import {
   shouldRedirectPublicInfo,
 } from "@/lib/public-subdomains";
 import { getSupabasePublicConfig } from "@/lib/supabase-config";
+import { getSupabaseCookieOptions } from "@/lib/supabase-cookie-options";
+import { mainSiteHref } from "@/lib/auth-routing";
 import {
   workspaceAuthPath,
   workspaceDomainForHostname,
   workspaceForAuthPath,
-  workspaceHostnameForRole,
 } from "@/lib/workspace-domains";
 
 export async function middleware(request: NextRequest) {
@@ -24,9 +28,16 @@ export async function middleware(request: NextRequest) {
 
   if (isExploreHost && isExploreAuthPath(pathname)) {
     const mainAuthUrl = request.nextUrl.clone();
-    mainAuthUrl.protocol = "https:";
-    mainAuthUrl.hostname = MAIN_SITE_HOSTNAME;
-    mainAuthUrl.port = "";
+    if (process.env.NODE_ENV === "production") {
+      mainAuthUrl.protocol = "https:";
+      mainAuthUrl.hostname = ACCOUNTS_HOSTNAME;
+      mainAuthUrl.port = "";
+    } else {
+      mainAuthUrl.protocol = "https:";
+      mainAuthUrl.hostname = MAIN_SITE_HOSTNAME;
+      mainAuthUrl.port = "";
+    }
+    mainAuthUrl.pathname = pathname.startsWith("/register") || pathname.startsWith("/signup") ? "/signup" : "/login";
     return NextResponse.redirect(mainAuthUrl);
   }
   if (isExploreHost && pathname === "/") {
@@ -42,16 +53,30 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(exploreInfoUrl);
   }
 
+  if (isAccountsHostname(hostname) && pathname === "/signup") {
+    const signupUrl = request.nextUrl.clone();
+    signupUrl.pathname = "/register";
+    return NextResponse.rewrite(signupUrl);
+  }
+  if (isAccountsHostname(hostname) && !isAccountsAuthPath(pathname)) {
+    return NextResponse.redirect(new URL(mainSiteHref("/"), request.url));
+  }
+
   const authWorkspace = workspaceForAuthPath(pathname);
-  if (isMainSiteHostname(hostname) && authWorkspace) {
-    const workspaceLoginUrl = request.nextUrl.clone();
-    workspaceLoginUrl.protocol = "https:";
-    workspaceLoginUrl.hostname = workspaceHostnameForRole(authWorkspace.role);
-    workspaceLoginUrl.port = "";
-    workspaceLoginUrl.pathname = pathname.startsWith("/register")
-      ? authWorkspace.registrationPath
-      : authWorkspace.loginPath;
-    return NextResponse.redirect(workspaceLoginUrl);
+  const isAuthRoute = pathname === "/login" || pathname.startsWith("/login/")
+    || pathname === "/register" || pathname.startsWith("/register/")
+    || pathname === "/signup" || pathname.startsWith("/signup/")
+    || pathname === "/auth/callback" || pathname === "/auth/reset-password";
+  if (isMainSiteHostname(hostname) && isAuthRoute && process.env.NODE_ENV === "production") {
+    const portalUrl = request.nextUrl.clone();
+    portalUrl.protocol = "https:";
+    portalUrl.hostname = ACCOUNTS_HOSTNAME;
+    portalUrl.port = "";
+    if (pathname.startsWith("/register") || pathname.startsWith("/signup")) portalUrl.pathname = "/signup";
+    else if (pathname.startsWith("/auth/")) portalUrl.pathname = pathname;
+    else portalUrl.pathname = "/login";
+    if (authWorkspace) portalUrl.searchParams.set("role", authWorkspace.role);
+    return NextResponse.redirect(portalUrl);
   }
 
   const workspace = workspaceDomainForHostname(hostname);
@@ -62,8 +87,13 @@ export async function middleware(request: NextRequest) {
     return NextResponse.rewrite(rewriteUrl);
   }
 
+  if (pathname === "/") {
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set("x-evkap-hostname", hostname);
+    return NextResponse.next({ request: { headers: requestHeaders } });
+  }
+
   const isPublicPage = [
-    "/",
     "/how-it-works",
     "/how-it-works/",
     "/terms",
@@ -78,55 +108,36 @@ export async function middleware(request: NextRequest) {
   const isAuthPage = pathname === "/login" || pathname.startsWith("/login/")
     || pathname === "/register" || pathname.startsWith("/register/")
     || pathname === "/auth/callback" || pathname === "/auth/reset-password";
+
+  if (isPublicPage || isAuthPage) return NextResponse.next();
+
   const supabaseConfig = getSupabasePublicConfig();
 
   if (!supabaseConfig) {
-    if (workspace && pathname === "/") {
-      return NextResponse.rewrite(new URL(workspace.loginPath, request.url));
-    }
-    if (isAuthPage || isPublicPage) return NextResponse.next();
     return NextResponse.redirect(new URL("/login?setup=required", request.url));
   }
 
   let response = NextResponse.next({ request });
   const supabase = createServerClient(supabaseConfig.url, supabaseConfig.key, {
+    cookieOptions: getSupabaseCookieOptions(hostname),
     cookies: {
       getAll() {
         return request.cookies.getAll();
       },
-      setAll(cookiesToSet) {
+      setAll(cookiesToSet, headers) {
         cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
         response = NextResponse.next({ request });
         cookiesToSet.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
+        Object.entries(headers).forEach(([name, value]) => response.headers.set(name, value));
       },
     },
   });
 
-  const redirectWithAuthCookies = (url: URL) => {
-    const redirect = NextResponse.redirect(url);
-    response.cookies.getAll().forEach((cookie) => redirect.cookies.set(cookie));
-    return redirect;
-  };
-
   const { data: { user } } = await supabase.auth.getUser();
-  if (workspace && pathname === "/") {
-    if (!user) return redirectWithAuthCookies(new URL(workspace.loginPath, request.url));
-
-    const { data: profile, error } = await supabase
-      .from("profiles")
-      .select("role, is_active")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    if (error || !profile?.is_active) {
-      return redirectWithAuthCookies(new URL(`${workspace.loginPath}?workspace=unavailable`, request.url));
+  if (!user) {
+    if (workspaceDomainForHostname(hostname)) {
+      return NextResponse.redirect(new URL(mainSiteHref("/"), request.url));
     }
-    if (profile.role !== workspace.role) {
-      return redirectWithAuthCookies(new URL(`${workspace.loginPath}?workspace=mismatch`, request.url));
-    }
-  }
-
-  if (!user && !isAuthPage && !isPublicPage) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
 

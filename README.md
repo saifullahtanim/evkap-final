@@ -14,3 +14,23 @@ npm install
 # 2. Start the development server
 npm run dev
 ```
+
+### Central authentication portal
+
+Production login and signup links use `https://accounts.evkap.live`. The existing Supabase browser/server clients are reused, and production auth cookies are scoped to `.evkap.live` so sessions can be read by the role workspaces. Users will need to sign in once after this cookie-scope change is deployed.
+
+In Supabase Dashboard, open **Authentication → URL Configuration**:
+
+- Set **Site URL** to `https://accounts.evkap.live`.
+- Add `https://accounts.evkap.live/**` to **Redirect URLs**.
+- Keep `http://localhost:3000/**` for local development.
+- Keep these existing URLs allowlisted while old OAuth/email links may still be in use:
+  - `https://evkap.live/auth/callback`
+  - `https://passenger.evkap.live/auth/callback`
+  - `https://driver.evkap.live/auth/callback`
+  - `https://cadmin.evkap.live/auth/callback`
+  - `https://organization.evkap.live/auth/callback`
+
+Google/Facebook provider callback URLs remain the Supabase project's `https://<project-ref>.supabase.co/auth/v1/callback`; do not replace them with the EVkap URL.
+
+If the API is hosted separately, include `https://accounts.evkap.live` in its `FRONTEND_ORIGINS` environment variable along with the other EVkap hosts.
